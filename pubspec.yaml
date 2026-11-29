@@ -34,16 +34,19 @@ dependencies:
   sqflite: ^2.3.0
   path: ^1.8.3
   speech_to_text: ^7.0.0
-  image_picker: ^1.0.4 # ✅ Added for picking images from camera/gallery
+  image_picker: ^1.2.1 # ✅ Added for picking images from camera/gallery
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
- feature/voice-fix-navigation
 
-  # ✅ Add this for TTS
- main
   flutter_tts: ^3.8.2
+  sqflite_common_ffi_web: ^1.0.0
+  firebase_core: ^5.1.0
+  firebase_auth: ^7.0.1
+  firebase_ai: ^5.2.0
+  firebase_app_check: ^0.5.2
+  cloud_firestore: ^7.2.0
 
 dev_dependencies:
   flutter_test:
