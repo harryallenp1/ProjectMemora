@@ -40,7 +40,8 @@ class MemoryModule {
     IMemoryRepository repository = InMemoryMemoryRepository();
     if (useFirebase) {
       try {
-        await Firebase.initializeApp();
+        // main.dart may already have connected Firebase (UC-01).
+        if (Firebase.apps.isEmpty) await Firebase.initializeApp();
         repository = FirestoreMemoryRepository();
       } catch (e) {
         debugPrint('Firebase unavailable, using in-memory memories: $e');
