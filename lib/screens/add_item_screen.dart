@@ -9,6 +9,7 @@ import '../models/item.dart';
 import '../models/user.dart';
 import '../services/database_service.dart';
 import '../services/memora_gemini_service.dart';
+import '../theme/memora_theme.dart';
 
 class AddItemScreen extends StatefulWidget {
   final User user;
@@ -19,7 +20,8 @@ class AddItemScreen extends StatefulWidget {
   });
 
   @override
-  State<AddItemScreen> createState() => _AddItemScreenState();
+  State<AddItemScreen> createState() =>
+      _AddItemScreenState();
 }
 
 class _AddItemScreenState extends State<AddItemScreen> {
@@ -29,6 +31,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
 
   final DatabaseService db = DatabaseService();
   final ImagePicker _picker = ImagePicker();
+
   final MemoraGeminiService _geminiService =
       MemoraGeminiService();
 
@@ -39,6 +42,14 @@ class _AddItemScreenState extends State<AddItemScreen> {
 
   bool _isAnalyzing = false;
   bool _isSaving = false;
+  bool _isPicking = false;
+
+  bool get _busy =>
+      _isAnalyzing || _isSaving || _isPicking;
+
+  // ==========================================
+  // SHOW MESSAGE
+  // ==========================================
 
   void _showMessage(String message) {
     if (!mounted) return;
@@ -48,9 +59,16 @@ class _AddItemScreenState extends State<AddItemScreen> {
     );
   }
 
-  // Select a photograph from the gallery.
+  // ==========================================
+  // IMAGE UPLOAD
+  // ==========================================
+
   Future<void> _pickImage() async {
-    if (_isAnalyzing || _isSaving) return;
+    if (_busy) return;
+
+    setState(() {
+      _isPicking = true;
+    });
 
     try {
       final pickedFile = await _picker.pickImage(
@@ -71,14 +89,21 @@ class _AddItemScreenState extends State<AddItemScreen> {
       });
     } catch (e) {
       _showMessage('Unable to upload image: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isPicking = false;
+        });
+      }
     }
   }
 
-  // Analyze a photograph using Gemini AI.
+  // ==========================================
+  // GEMINI AI ANALYSIS
+  // ==========================================
+
   Future<void> _analyzeWithGemini() async {
-    if (_selectedImage == null ||
-        _isAnalyzing ||
-        _isSaving) {
+    if (_selectedImage == null || _busy) {
       return;
     }
 
@@ -88,7 +113,8 @@ class _AddItemScreenState extends State<AddItemScreen> {
     });
 
     try {
-      final result = await _geminiService.describeImage(
+      final result =
+          await _geminiService.describeImage(
         image: _selectedImage!,
         caregiverDescription: _descController.text,
       );
@@ -101,7 +127,8 @@ class _AddItemScreenState extends State<AddItemScreen> {
 
       if (result.isOfflineFallback) {
         _showMessage(
-          'Gemini is unavailable. Showing caregiver information.',
+          'Gemini is unavailable. '
+          'Showing caregiver information.',
         );
       }
     } catch (e) {
@@ -115,11 +142,16 @@ class _AddItemScreenState extends State<AddItemScreen> {
     }
   }
 
-  // Apply AI description only after caregiver approval.
+  // ==========================================
+  // APPLY AI DESCRIPTION
+  // ==========================================
+
   void _useAiDescription() {
     final result = _aiResult;
 
-    if (result == null || result.isOfflineFallback) {
+    if (_busy ||
+        result == null ||
+        result.isOfflineFallback) {
       return;
     }
 
@@ -128,13 +160,17 @@ class _AddItemScreenState extends State<AddItemScreen> {
     });
 
     _showMessage(
-      'AI description added. Please review before saving.',
+      'AI description added. '
+      'Please review before saving.',
     );
   }
 
-  // Save item to the user's SQLite records.
+  // ==========================================
+  // SAVE ITEM TO SQLITE
+  // ==========================================
+
   Future<void> _saveItem() async {
-    if (_isSaving || _isAnalyzing) return;
+    if (_busy) return;
 
     final name = _nameController.text.trim();
     final description = _descController.text.trim();
@@ -145,6 +181,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
       _showMessage(
         'Please enter an item name and location.',
       );
+
       return;
     }
 
@@ -152,8 +189,11 @@ class _AddItemScreenState extends State<AddItemScreen> {
       _showMessage(
         'User ID missing. Please log in again.',
       );
+
       return;
     }
+
+    FocusScope.of(context).unfocus();
 
     setState(() {
       _isSaving = true;
@@ -165,10 +205,14 @@ class _AddItemScreenState extends State<AddItemScreen> {
         name: name,
         description: description,
         location: location,
-        dateAdded: DateTime.now().toIso8601String(),
 
-        // Web image persistence needs separate storage.
-        imagePath: kIsWeb ? null : _selectedImage?.path,
+        dateAdded:
+            DateTime.now().toIso8601String(),
+
+        // Web image persistence requires
+        // separate storage implementation.
+        imagePath:
+            kIsWeb ? null : _selectedImage?.path,
       );
 
       await db.insertItem(newItem);
@@ -192,218 +236,1115 @@ class _AddItemScreenState extends State<AddItemScreen> {
     _nameController.dispose();
     _descController.dispose();
     _locController.dispose();
+
     super.dispose();
   }
+
+  // ==========================================
+  // MAIN SCREEN
+  // ==========================================
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        title: const Text('Memora AI - Add Item'),
-        backgroundColor: Colors.deepPurple,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'Register a Belonging',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 24,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
+      backgroundColor: MemoraTheme.background,
 
-            const SizedBox(height: 8),
+      appBar: _buildAppBar(),
 
-            const Text(
-              'Upload a photograph and let Gemini AI '
-              'suggest a description.',
-              style: TextStyle(color: Colors.white70),
-            ),
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isDesktop =
+                constraints.maxWidth >= 1000;
 
-            const SizedBox(height: 24),
+            final padding =
+                constraints.maxWidth < 600
+                    ? 16.0
+                    : 32.0;
 
-            TextField(
-              controller: _nameController,
-              style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(
-                labelText: 'Item Name',
-                labelStyle: TextStyle(color: Colors.white70),
-                prefixIcon: Icon(Icons.label),
-              ),
-            ),
+            return SingleChildScrollView(
+              padding: EdgeInsets.all(padding),
 
-            const SizedBox(height: 16),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: 1250,
+                  ),
 
-            TextField(
-              controller: _locController,
-              style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(
-                labelText: 'Last Recorded Location',
-                labelStyle: TextStyle(color: Colors.white70),
-                prefixIcon: Icon(Icons.location_on),
-              ),
-            ),
-
-            const SizedBox(height: 16),
-
-            TextField(
-              controller: _descController,
-              maxLines: 3,
-              style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(
-                labelText: 'Caregiver Description',
-                hintText: 'Describe the item for offline use',
-                hintStyle: TextStyle(color: Colors.white38),
-                labelStyle: TextStyle(color: Colors.white70),
-              ),
-            ),
-
-            const SizedBox(height: 25),
-
-            // Image preview
-            if (_imageBytes != null)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.memory(
-                  _imageBytes!,
-                  height: 200,
-                  fit: BoxFit.contain,
-                ),
-              )
-            else
-              const Center(
-                child: Text(
-                  'No photograph selected',
-                  style: TextStyle(color: Colors.white54),
-                ),
-              ),
-
-            const SizedBox(height: 20),
-
-            ElevatedButton.icon(
-              onPressed: _isSaving || _isAnalyzing
-                  ? null
-                  : _pickImage,
-              icon: const Icon(Icons.image),
-              label: const Text('Upload Photograph'),
-            ),
-
-            const SizedBox(height: 15),
-
-            // Gemini AI analysis button
-            ElevatedButton.icon(
-              onPressed: _selectedImage == null ||
-                      _isAnalyzing ||
-                      _isSaving
-                  ? null
-                  : _analyzeWithGemini,
-              icon: const Icon(Icons.auto_awesome),
-              label: Text(
-                _isAnalyzing
-                    ? 'Analyzing...'
-                    : 'Analyze with Gemini AI',
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.deepPurple,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.all(16),
-              ),
-            ),
-
-            if (_isAnalyzing) ...[
-              const SizedBox(height: 18),
-              const Center(
-                child: CircularProgressIndicator(),
-              ),
-            ],
-
-            // Gemini result or offline fallback
-            if (_aiResult != null) ...[
-              const SizedBox(height: 24),
-
-              Card(
-                color: Colors.deepPurple.shade900,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
                   child: Column(
                     crossAxisAlignment:
-                        CrossAxisAlignment.start,
+                        CrossAxisAlignment.stretch,
+
                     children: [
-                      Row(
-                        children: [
-                          Icon(
-                            _aiResult!.isOfflineFallback
-                                ? Icons.wifi_off
-                                : Icons.auto_awesome,
-                            color: Colors.white,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _aiResult!.isOfflineFallback
-                                  ? 'AI Unavailable - Fallback'
-                                  : 'Gemini AI Description',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 17,
-                              ),
+                      _buildWelcomeBanner(),
+
+                      const SizedBox(height: 28),
+
+                      if (isDesktop)
+                        Row(
+                          crossAxisAlignment:
+                              CrossAxisAlignment.start,
+
+                          children: [
+                            Expanded(
+                              flex: 10,
+                              child: _buildItemDetails(),
                             ),
-                          ),
-                        ],
-                      ),
 
-                      const SizedBox(height: 12),
+                            const SizedBox(width: 24),
 
-                      Text(
-                        _aiResult!.description,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
+                            Expanded(
+                              flex: 9,
+                              child:
+                                  _buildVisualMemory(),
+                            ),
+                          ],
+                        )
+                      else
+                        Column(
+                          children: [
+                            _buildItemDetails(),
+
+                            const SizedBox(height: 20),
+
+                            _buildVisualMemory(),
+                          ],
+                        ),
+
+                      const SizedBox(height: 28),
+
+                      _buildBottomActions(),
+
+                      const SizedBox(height: 28),
+
+                      const Text(
+                        'Memora • Recall. Organize. Thrive.',
+                        textAlign: TextAlign.center,
+
+                        style: TextStyle(
+                          color: MemoraTheme.textMuted,
+                          fontSize: 12,
                         ),
                       ),
-
-                      if (!_aiResult!.isOfflineFallback) ...[
-                        const SizedBox(height: 14),
-                        ElevatedButton.icon(
-                          onPressed: _useAiDescription,
-                          icon: const Icon(Icons.check),
-                          label: const Text(
-                            'Use AI Description',
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                 ),
               ),
-            ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 
-            const SizedBox(height: 28),
+  // ==========================================
+  // APP BAR
+  // ==========================================
 
-            ElevatedButton.icon(
-              onPressed: _isSaving || _isAnalyzing
-                  ? null
-                  : _saveItem,
-              icon: const Icon(Icons.save),
-              label: Text(
-                _isSaving
-                    ? 'Saving Item...'
-                    : 'Save Item',
+  PreferredSizeWidget _buildAppBar() {
+    return AppBar(
+      toolbarHeight: 76,
+
+      backgroundColor: MemoraTheme.background,
+      foregroundColor: MemoraTheme.textDark,
+
+      elevation: 0,
+
+      leading: IconButton(
+        tooltip: 'Back to dashboard',
+
+        onPressed: _busy
+            ? null
+            : () => Navigator.pop(context),
+
+        icon: const Icon(
+          Icons.arrow_back_rounded,
+          color: MemoraTheme.primary,
+        ),
+      ),
+
+      title: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+
+            decoration: BoxDecoration(
+              color: MemoraTheme.primary,
+
+              borderRadius:
+                  BorderRadius.circular(13),
+            ),
+
+            child: const Icon(
+              Icons.auto_awesome_rounded,
+              color: MemoraTheme.gold,
+              size: 24,
+            ),
+          ),
+
+          const SizedBox(width: 12),
+
+          const Flexible(
+            child: Text(
+              'memora',
+              overflow: TextOverflow.ellipsis,
+
+              style: TextStyle(
+                color: MemoraTheme.textDark,
+                fontSize: 27,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -1.2,
               ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.deepPurple,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.all(17),
+            ),
+          ),
+        ],
+      ),
+
+      actions: [
+        if (MediaQuery.of(context).size.width > 600)
+          const Padding(
+            padding: EdgeInsets.only(right: 30),
+
+            child: Center(
+              child: Text(
+                'My belongings / Add item',
+
+                style: TextStyle(
+                  color: MemoraTheme.textMuted,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // ==========================================
+  // WELCOME BANNER
+  // ==========================================
+
+  Widget _buildWelcomeBanner() {
+    return Container(
+      padding: const EdgeInsets.all(30),
+
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+
+          colors: [
+            Color(0xFF183C36),
+            MemoraTheme.forest,
+            MemoraTheme.primary,
+          ],
+        ),
+
+        borderRadius: BorderRadius.circular(26),
+      ),
+
+      child: Column(
+        crossAxisAlignment:
+            CrossAxisAlignment.start,
+
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.auto_awesome_rounded,
+                color: MemoraTheme.gold,
+                size: 22,
+              ),
+
+              SizedBox(width: 10),
+
+              Expanded(
+                child: Text(
+                  'GEMINI AI VISUAL MEMORY ASSISTANCE',
+
+                  style: TextStyle(
+                    color: MemoraTheme.gold,
+                    fontSize: 11,
+                    letterSpacing: 1.5,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 20),
+
+          const Text(
+            'Remember what matters.',
+
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 36,
+              height: 1.15,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -1,
+            ),
+          ),
+
+          const SizedBox(height: 14),
+
+          const Text(
+            'Save your belongings with photographs, '
+            'locations and AI-assisted descriptions.',
+
+            style: TextStyle(
+              color: Color(0xFFE0EDE5),
+              fontSize: 17,
+              height: 1.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ==========================================
+  // REUSABLE CARD
+  // ==========================================
+
+  Widget _panel({
+    required List<Widget> children,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+
+      decoration: BoxDecoration(
+        color: MemoraTheme.surface,
+
+        borderRadius: BorderRadius.circular(24),
+
+        border: Border.all(
+          color: MemoraTheme.border,
+        ),
+
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x09233C38),
+            blurRadius: 20,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+
+      child: Column(
+        crossAxisAlignment:
+            CrossAxisAlignment.stretch,
+
+        children: children,
+      ),
+    );
+  }
+
+  // ==========================================
+  // SECTION TITLE
+  // ==========================================
+
+  Widget _sectionTitle(
+    String title,
+    String subtitle,
+  ) {
+    return Column(
+      crossAxisAlignment:
+          CrossAxisAlignment.start,
+
+      children: [
+        Text(
+          title,
+
+          style: const TextStyle(
+            color: MemoraTheme.textDark,
+            fontSize: 24,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.5,
+          ),
+        ),
+
+        const SizedBox(height: 8),
+
+        Text(
+          subtitle,
+
+          style: const TextStyle(
+            color: MemoraTheme.textMuted,
+            fontSize: 15,
+            height: 1.5,
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ==========================================
+  // ITEM DETAILS PANEL
+  // ==========================================
+
+  Widget _buildItemDetails() {
+    return _panel(
+      children: [
+        _sectionTitle(
+          'Item details',
+          'Tell us about your belonging.',
+        ),
+
+        const SizedBox(height: 26),
+
+        _buildInput(
+          label: 'Item name *',
+          hint: 'e.g. Car keys',
+          controller: _nameController,
+          icon: Icons.label_outline_rounded,
+        ),
+
+        const SizedBox(height: 22),
+
+        _buildInput(
+          label: 'Last recorded location *',
+          hint: 'e.g. Living room table',
+          controller: _locController,
+          icon: Icons.location_on_outlined,
+        ),
+
+        const SizedBox(height: 22),
+
+        _buildInput(
+          label: 'Caregiver description',
+          hint: 'Add familiar details to help '
+              'recognize this belonging...',
+          controller: _descController,
+          icon: Icons.description_outlined,
+          maxLines: 5,
+        ),
+
+        const SizedBox(height: 10),
+
+        const Text(
+          '* Required fields',
+
+          style: TextStyle(
+            color: MemoraTheme.textMuted,
+            fontSize: 12,
+          ),
+        ),
+
+        const SizedBox(height: 24),
+
+        Container(
+          padding: const EdgeInsets.all(18),
+
+          decoration: BoxDecoration(
+            color: MemoraTheme.softGreen,
+
+            borderRadius:
+                BorderRadius.circular(16),
+          ),
+
+          child: const Row(
+            crossAxisAlignment:
+                CrossAxisAlignment.start,
+
+            children: [
+              Icon(
+                Icons.lightbulb_outline_rounded,
+                color: MemoraTheme.primary,
+                size: 25,
+              ),
+
+              SizedBox(width: 12),
+
+              Expanded(
+                child: Column(
+                  crossAxisAlignment:
+                      CrossAxisAlignment.start,
+
+                  children: [
+                    Text(
+                      'A little memory tip',
+
+                      style: TextStyle(
+                        color: MemoraTheme.textDark,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                      ),
+                    ),
+
+                    SizedBox(height: 8),
+
+                    Text(
+                      'Adding a familiar location and '
+                      'a photograph can make belongings '
+                      'easier to recognize and remember.',
+
+                      style: TextStyle(
+                        color: MemoraTheme.textMuted,
+                        fontSize: 14,
+                        height: 1.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ==========================================
+  // CUSTOM INPUT FIELD
+  // ==========================================
+
+  Widget _buildInput({
+    required String label,
+    required String hint,
+    required TextEditingController controller,
+    required IconData icon,
+    int maxLines = 1,
+  }) {
+    return Column(
+      crossAxisAlignment:
+          CrossAxisAlignment.start,
+
+      children: [
+        Text(
+          label,
+
+          style: const TextStyle(
+            color: MemoraTheme.textDark,
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+
+        const SizedBox(height: 10),
+
+        TextField(
+          controller: controller,
+          maxLines: maxLines,
+          enabled: !_busy,
+
+          textInputAction: maxLines == 1
+              ? TextInputAction.next
+              : TextInputAction.newline,
+
+          style: const TextStyle(
+            color: MemoraTheme.textDark,
+            fontSize: 16,
+          ),
+
+          decoration: InputDecoration(
+            hintText: hint,
+
+            hintStyle: const TextStyle(
+              color: MemoraTheme.textMuted,
+              fontSize: 15,
+            ),
+
+            filled: true,
+            fillColor: const Color(0xFFFBFCFA),
+
+            prefixIcon: Icon(
+              icon,
+              color: MemoraTheme.primary,
+            ),
+
+            contentPadding:
+                const EdgeInsets.symmetric(
+              horizontal: 18,
+              vertical: 18,
+            ),
+
+            border: OutlineInputBorder(
+              borderRadius:
+                  BorderRadius.circular(14),
+
+              borderSide: const BorderSide(
+                color: MemoraTheme.border,
+              ),
+            ),
+
+            enabledBorder: OutlineInputBorder(
+              borderRadius:
+                  BorderRadius.circular(14),
+
+              borderSide: const BorderSide(
+                color: MemoraTheme.border,
+              ),
+            ),
+
+            focusedBorder: OutlineInputBorder(
+              borderRadius:
+                  BorderRadius.circular(14),
+
+              borderSide: const BorderSide(
+                color: MemoraTheme.primary,
+                width: 2,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ==========================================
+  // VISUAL MEMORY PANEL
+  // ==========================================
+
+  Widget _buildVisualMemory() {
+    return _panel(
+      children: [
+        _sectionTitle(
+          'Visual memory',
+          'Upload a photograph of your belonging.',
+        ),
+
+        const SizedBox(height: 24),
+
+        _buildImagePreview(),
+
+        const SizedBox(height: 18),
+
+        FilledButton.icon(
+          onPressed: _busy ? null : _pickImage,
+
+          icon: const Icon(
+            Icons.upload_rounded,
+          ),
+
+          label: Text(
+            _isPicking
+                ? 'Opening gallery...'
+                : _selectedImage == null
+                    ? 'Choose photograph'
+                    : 'Change photograph',
+          ),
+
+          style: FilledButton.styleFrom(
+            backgroundColor: MemoraTheme.primary,
+            foregroundColor: Colors.white,
+            minimumSize: const Size(0, 54),
+          ),
+        ),
+
+        const SizedBox(height: 24),
+
+        _buildGeminiPanel(),
+
+        if (_aiResult != null) ...[
+          const SizedBox(height: 20),
+
+          _buildAiResult(),
+        ],
+      ],
+    );
+  }
+
+  // ==========================================
+  // IMAGE PREVIEW
+  // ==========================================
+
+  Widget _buildImagePreview() {
+    return Container(
+      width: double.infinity,
+      height: 260,
+
+      decoration: BoxDecoration(
+        color: MemoraTheme.background,
+
+        borderRadius: BorderRadius.circular(20),
+
+        border: Border.all(
+          color: MemoraTheme.border,
+          width: 1.5,
+        ),
+      ),
+
+      clipBehavior: Clip.antiAlias,
+
+      child: _imageBytes != null
+          ? Stack(
+              fit: StackFit.expand,
+
+              children: [
+                Image.memory(
+                  _imageBytes!,
+                  fit: BoxFit.contain,
+
+                  errorBuilder:
+                      (context, error, stackTrace) {
+                    return const Center(
+                      child: Text(
+                        'Unable to preview photograph.',
+
+                        style: TextStyle(
+                          color: MemoraTheme.textMuted,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+
+                Positioned(
+                  top: 12,
+                  right: 12,
+
+                  child: Material(
+                    color: Colors.white,
+                    shape: const CircleBorder(),
+
+                    child: IconButton(
+                      tooltip: 'Remove photograph',
+
+                      onPressed: _busy
+                          ? null
+                          : () {
+                              setState(() {
+                                _selectedImage = null;
+                                _imageBytes = null;
+                                _aiResult = null;
+                              });
+                            },
+
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: MemoraTheme.textDark,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : InkWell(
+              onTap: _busy ? null : _pickImage,
+
+              child: const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+
+                  child: Column(
+                    mainAxisAlignment:
+                        MainAxisAlignment.center,
+
+                    children: [
+                      CircleAvatar(
+                        radius: 38,
+
+                        backgroundColor:
+                            MemoraTheme.softGreen,
+
+                        child: Icon(
+                          Icons.add_photo_alternate_outlined,
+                          color: MemoraTheme.primary,
+                          size: 36,
+                        ),
+                      ),
+
+                      SizedBox(height: 18),
+
+                      Text(
+                        'Upload a photograph',
+
+                        style: TextStyle(
+                          color: MemoraTheme.textDark,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 17,
+                        ),
+                      ),
+
+                      SizedBox(height: 8),
+
+                      Text(
+                        'Choose an image from your device.',
+                        textAlign: TextAlign.center,
+
+                        style: TextStyle(
+                          color: MemoraTheme.textMuted,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+
+  // ==========================================
+  // GEMINI AI ASSISTANCE PANEL
+  // ==========================================
+
+  Widget _buildGeminiPanel() {
+    return Container(
+      padding: const EdgeInsets.all(20),
+
+      decoration: BoxDecoration(
+        color: MemoraTheme.softGreen,
+
+        borderRadius: BorderRadius.circular(20),
+
+        border: Border.all(
+          color: MemoraTheme.border,
+        ),
+      ),
+
+      child: Column(
+        crossAxisAlignment:
+            CrossAxisAlignment.stretch,
+
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+
+                decoration: BoxDecoration(
+                  color: MemoraTheme.primary,
+
+                  borderRadius:
+                      BorderRadius.circular(13),
+                ),
+
+                child: const Icon(
+                  Icons.auto_awesome_rounded,
+                  color: MemoraTheme.gold,
+                  size: 25,
+                ),
+              ),
+
+              const SizedBox(width: 12),
+
+              const Expanded(
+                child: Text(
+                  'Gemini AI assistance',
+
+                  style: TextStyle(
+                    color: MemoraTheme.textDark,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 16),
+
+          const Text(
+            'Let Gemini analyze your photograph and '
+            'suggest a helpful description of your '
+            'belonging.',
+
+            style: TextStyle(
+              color: MemoraTheme.textMuted,
+              fontSize: 14,
+              height: 1.6,
+            ),
+          ),
+
+          const SizedBox(height: 18),
+
+          FilledButton.icon(
+            onPressed:
+                _selectedImage == null || _busy
+                    ? null
+                    : _analyzeWithGemini,
+
+            icon: _isAnalyzing
+                ? const SizedBox(
+                    height: 18,
+                    width: 18,
+
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: MemoraTheme.primary,
+                    ),
+                  )
+                : const Icon(
+                    Icons.auto_awesome_rounded,
+                  ),
+
+            label: Text(
+              _isAnalyzing
+                  ? 'Analyzing photograph...'
+                  : 'Analyze with Gemini AI',
+            ),
+
+            style: FilledButton.styleFrom(
+              backgroundColor: MemoraTheme.forest,
+              foregroundColor: Colors.white,
+
+              minimumSize: const Size(0, 54),
+            ),
+          ),
+
+          if (_selectedImage == null) ...[
+            const SizedBox(height: 12),
+
+            const Text(
+              'Upload a photograph to enable AI analysis.',
+              textAlign: TextAlign.center,
+
+              style: TextStyle(
+                color: MemoraTheme.textMuted,
+                fontSize: 12,
               ),
             ),
           ],
+
+          if (_isAnalyzing) ...[
+            const SizedBox(height: 18),
+
+            const LinearProgressIndicator(
+              color: MemoraTheme.primary,
+              backgroundColor: Colors.white,
+            ),
+
+            const SizedBox(height: 12),
+
+            const Text(
+              'Gemini is preparing your description...',
+              textAlign: TextAlign.center,
+
+              style: TextStyle(
+                color: MemoraTheme.textMuted,
+                fontSize: 13,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ==========================================
+  // AI RESULT / OFFLINE FALLBACK
+  // ==========================================
+
+  Widget _buildAiResult() {
+    final result = _aiResult!;
+
+    final isFallback = result.isOfflineFallback;
+
+    final accentColor = isFallback
+        ? const Color(0xFF99631B)
+        : MemoraTheme.primary;
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+
+      decoration: BoxDecoration(
+        color: isFallback
+            ? const Color(0xFFFFF5E2)
+            : MemoraTheme.background,
+
+        borderRadius: BorderRadius.circular(18),
+
+        border: Border.all(
+          color: isFallback
+              ? const Color(0xFFE5D1A5)
+              : MemoraTheme.border,
         ),
+      ),
+
+      child: Column(
+        crossAxisAlignment:
+            CrossAxisAlignment.stretch,
+
+        children: [
+          Row(
+            children: [
+              Icon(
+                isFallback
+                    ? Icons.wifi_off_rounded
+                    : Icons.auto_awesome_rounded,
+
+                color: accentColor,
+                size: 24,
+              ),
+
+              const SizedBox(width: 10),
+
+              Expanded(
+                child: Text(
+                  isFallback
+                      ? 'AI unavailable — offline fallback'
+                      : 'Gemini AI description',
+
+                  style: TextStyle(
+                    color: accentColor,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 17,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 16),
+
+          Text(
+            result.description,
+
+            style: const TextStyle(
+              color: MemoraTheme.textDark,
+              fontSize: 16,
+              height: 1.7,
+            ),
+          ),
+
+          if (!isFallback) ...[
+            const SizedBox(height: 18),
+
+            const Text(
+              'Please review the AI-generated '
+              'description for accuracy before using it.',
+
+              style: TextStyle(
+                color: MemoraTheme.textMuted,
+                fontSize: 13,
+                height: 1.5,
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            FilledButton.icon(
+              onPressed:
+                  _busy ? null : _useAiDescription,
+
+              icon: const Icon(
+                Icons.check_circle_outline,
+              ),
+
+              label: const Text(
+                'Use AI description',
+              ),
+
+              style: FilledButton.styleFrom(
+                backgroundColor: MemoraTheme.primary,
+                foregroundColor: Colors.white,
+                minimumSize: const Size(0, 52),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ==========================================
+  // SAVE AND CANCEL BUTTONS
+  // ==========================================
+
+  Widget _buildBottomActions() {
+    return Container(
+      padding: const EdgeInsets.all(20),
+
+      decoration: BoxDecoration(
+        color: MemoraTheme.surface,
+
+        borderRadius: BorderRadius.circular(20),
+
+        border: Border.all(
+          color: MemoraTheme.border,
+        ),
+      ),
+
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 560;
+
+          final cancelButton = OutlinedButton(
+            onPressed: _busy
+                ? null
+                : () => Navigator.pop(context),
+
+            style: OutlinedButton.styleFrom(
+              foregroundColor: MemoraTheme.primary,
+
+              minimumSize: const Size(0, 54),
+
+              padding: const EdgeInsets.symmetric(
+                horizontal: 24,
+                vertical: 16,
+              ),
+            ),
+
+            child: const Text('Cancel'),
+          );
+
+          final saveButton = FilledButton.icon(
+            onPressed: _busy ? null : _saveItem,
+
+            icon: _isSaving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: MemoraTheme.primary,
+                    ),
+                  )
+                : const Icon(
+                    Icons.save_outlined,
+                  ),
+
+            label: Text(
+              _isSaving
+                  ? 'Saving belonging...'
+                  : 'Save belonging',
+            ),
+
+            style: FilledButton.styleFrom(
+              backgroundColor: MemoraTheme.primary,
+              foregroundColor: Colors.white,
+
+              minimumSize: const Size(0, 54),
+
+              padding: const EdgeInsets.symmetric(
+                horizontal: 24,
+                vertical: 16,
+              ),
+            ),
+          );
+
+          if (compact) {
+            return Column(
+              crossAxisAlignment:
+                  CrossAxisAlignment.stretch,
+
+              children: [
+                saveButton,
+
+                const SizedBox(height: 12),
+
+                cancelButton,
+              ],
+            );
+          }
+
+          return Row(
+            children: [
+              cancelButton,
+
+              const Spacer(),
+
+              saveButton,
+            ],
+          );
+        },
       ),
     );
   }
