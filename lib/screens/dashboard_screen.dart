@@ -1,4 +1,3 @@
-
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -7,17 +6,23 @@ import 'package:flutter/material.dart';
 import '../models/user.dart';
 import '../models/item.dart';
 import '../services/database_service.dart';
+import '../services/auth_service.dart';
 import '../widgets/voice_command_widget.dart';
 
 import 'add_item_screen.dart';
-import '../features/memory/ui/memory_gallery_screen.dart'; // UC-03
+import 'login_screen.dart';
+
+import '../features/memory/ui/memory_gallery_screen.dart';
+import '../theme/memora_theme.dart';
 
 class DashboardScreen extends StatefulWidget {
   final User user;
+  final String? firebaseUid;
 
   const DashboardScreen({
     super.key,
     required this.user,
+    this.firebaseUid,
   });
 
   @override
@@ -25,12 +30,16 @@ class DashboardScreen extends StatefulWidget {
       _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
+class _DashboardScreenState
+    extends State<DashboardScreen> {
+
   List<Item> _items = [];
 
   final DatabaseService db = DatabaseService();
 
   bool _isLoading = true;
+  bool _loggingOut = false;
+
   String? _errorMessage;
 
   @override
@@ -48,8 +57,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
       setState(() {
         _isLoading = false;
-        _errorMessage = 'User ID missing. Please log in again.';
+        _errorMessage =
+            'User ID missing. Please log in again.';
       });
+
       return;
     }
 
@@ -59,7 +70,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
 
     try {
-      final items = await db.getItemsByUserId(userId);
+      final items =
+          await db.getItemsByUserId(userId);
 
       if (!mounted) return;
 
@@ -74,12 +86,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
       setState(() {
         _isLoading = false;
-        _errorMessage = 'Unable to load belongings: $e';
+        _errorMessage =
+            'Unable to load belongings.';
       });
     }
   }
 
-  // Open the Add Item screen with Gemini AI.
+  // Open Add Item screen with Gemini AI.
   Future<void> _openAddItem() async {
     await Navigator.push(
       context,
@@ -95,7 +108,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     await _loadItems();
   }
 
-  // Delete an existing belonging.
+  // Delete an existing item.
   Future<void> _deleteItem(int id) async {
     try {
       await db.deleteItem(id);
@@ -106,234 +119,274 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to delete item: $e'),
+        const SnackBar(
+          content: Text('Failed to delete item.'),
         ),
       );
     }
   }
 
-  // Display saved images on supported platforms.
-  Widget _buildItemImage(String? imagePath) {
-    if (imagePath == null || imagePath.isEmpty) {
-      return const Icon(
-        Icons.photo,
-        color: Colors.white38,
-        size: 45,
-      );
-    }
+  // Firebase logout.
+  Future<void> _logout() async {
+    if (_loggingOut) return;
 
-    // Browser file paths cannot be opened with Image.file.
-    if (kIsWeb) {
-      return const Icon(
-        Icons.image,
-        color: Colors.white54,
-        size: 45,
-      );
-    }
+    setState(() {
+      _loggingOut = true;
+    });
 
-    return Image.file(
-      File(imagePath),
-      width: 50,
-      height: 50,
-      fit: BoxFit.cover,
-      errorBuilder: (context, error, stackTrace) {
-        return const Icon(
-          Icons.broken_image,
-          color: Colors.white54,
-          size: 45,
-        );
-      },
+    try {
+      await AuthService().logout();
+
+      if (!mounted) return;
+
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute<void>(
+          builder: (_) => const LoginScreen(),
+        ),
+        (route) => false,
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Unable to sign out. Please try again.',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loggingOut = false;
+        });
+      }
+    }
+  }
+
+  // Open the existing memory gallery.
+  void _openMemoryGallery() {
+    final uid = widget.firebaseUid;
+    if (uid == null || uid.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please sign in to access your memories.')),
+      );
+      return;
+    }
+    Navigator.push(context, MaterialPageRoute(
+      builder: (_) => MemoryGalleryScreen(patientId: uid),
+    ));
+  }
+
+  final _voiceKey = GlobalKey();
+  final _itemsKey = GlobalKey();
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _goTo(GlobalKey key) {
+    final target = key.currentContext;
+    if (target != null) {
+      Scrollable.ensureVisible(target,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeInOut);
+    }
+  }
+
+  void _goHome() {
+    if (_scroll.hasClients) {
+      _scroll.animateTo(0, duration: const Duration(milliseconds: 350),
+        curve: Curves.easeInOut);
+    }
+  }
+
+  Future<void> _confirmDelete(Item item) async {
+    final id = item.id;
+    if (id == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete item?'),
+        content: Text('Delete "${item.name}" from your belongings?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+        ],
+      ),
     );
+    if (mounted && confirmed == true) await _deleteItem(id);
+  }
+
+  Widget _buildItemImage(String? path) {
+    final placeholder = Container(
+      width: 64, height: 64,
+      decoration: BoxDecoration(color: MemoraTheme.softGreen,
+        borderRadius: BorderRadius.circular(12)),
+      child: const Icon(Icons.photo_outlined, color: MemoraTheme.primary),
+    );
+    if (kIsWeb || path == null || path.isEmpty) return placeholder;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: Image.file(File(path), width: 64, height: 64, fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => placeholder),
+    );
+  }
+
+  Widget _panel(Widget child, {Key? key}) => Container(
+    key: key,
+    padding: const EdgeInsets.all(22),
+    decoration: BoxDecoration(color: MemoraTheme.surface,
+      border: Border.all(color: MemoraTheme.border),
+      borderRadius: BorderRadius.circular(22)),
+    child: child,
+  );
+
+  Widget _action(IconData icon, String title, String subtitle, VoidCallback tap) {
+    return Material(
+      color: MemoraTheme.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: MemoraTheme.border)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(onTap: tap, child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: MemoraTheme.softGreen,
+              borderRadius: BorderRadius.circular(14)),
+            child: Icon(icon, color: MemoraTheme.primary, size: 26)),
+          const SizedBox(height: 16),
+          Text(title, style: const TextStyle(fontSize: 19,
+            fontWeight: FontWeight.bold, color: MemoraTheme.textDark)),
+          const SizedBox(height: 8),
+          Text(subtitle, style: const TextStyle(fontSize: 15, color: MemoraTheme.textMuted)),
+        ]),
+      )),
+    );
+  }
+
+  Widget _sidebar() => Container(
+    width: 238,
+    decoration: const BoxDecoration(color: MemoraTheme.surface,
+      border: Border(right: BorderSide(color: MemoraTheme.border))),
+    child: ListView(padding: const EdgeInsets.all(16), children: [
+      const Padding(padding: EdgeInsets.all(12), child: Text('WORKSPACE',
+        style: TextStyle(color: MemoraTheme.textMuted, fontWeight: FontWeight.bold, letterSpacing: 1.5))),
+      ListTile(leading: const Icon(Icons.dashboard_outlined), title: const Text('Overview'), onTap: _goHome),
+      ListTile(leading: const Icon(Icons.inventory_2_outlined), title: const Text('My belongings'), onTap: () => _goTo(_itemsKey)),
+      ListTile(leading: const Icon(Icons.photo_library_outlined), title: const Text('My memories'), onTap: _openMemoryGallery),
+      ListTile(leading: const Icon(Icons.auto_awesome), title: const Text('Gemini AI'), onTap: _openAddItem),
+      ListTile(leading: const Icon(Icons.mic_none), title: const Text('Voice assistant'), onTap: () => _goTo(_voiceKey)),
+      const Divider(),
+      ListTile(leading: const Icon(Icons.logout), title: const Text('Sign out'), onTap: _loggingOut ? null : _logout),
+    ]),
+  );
+
+  Widget _welcome() => Container(
+    padding: const EdgeInsets.all(28),
+    decoration: BoxDecoration(
+      gradient: const LinearGradient(colors: [MemoraTheme.forest, MemoraTheme.primary]),
+      borderRadius: BorderRadius.circular(24)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('YOUR PERSONAL MEMORY SPACE', style: TextStyle(color: MemoraTheme.gold,
+        fontSize: 12, letterSpacing: 1.5, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 18),
+      Text('Welcome back, ${widget.user.username}!', style: const TextStyle(
+        color: Colors.white, fontSize: 34, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 12),
+      const Text('Keep your memories close and find the things that matter most.',
+        style: TextStyle(color: Colors.white, fontSize: 17, height: 1.5)),
+      const SizedBox(height: 22),
+      FilledButton.icon(onPressed: _openAddItem, icon: const Icon(Icons.add),
+        label: const Text('Add an item'), style: FilledButton.styleFrom(
+          backgroundColor: MemoraTheme.gold, foregroundColor: MemoraTheme.forest)),
+    ]),
+  );
+
+  Widget _belongings() {
+    if (_isLoading) return const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()));
+    if (_errorMessage != null) return _panel(Column(children: [
+      Text(_errorMessage!, textAlign: TextAlign.center), const SizedBox(height: 12),
+      OutlinedButton(onPressed: _loadItems, child: const Text('Retry')),
+    ]));
+    if (_items.isEmpty) return _panel(Column(children: [
+      const Icon(Icons.inventory_2_outlined, size: 48, color: MemoraTheme.primary),
+      const SizedBox(height: 14),
+      const Text('Your story starts here.', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 8),
+      const Text('Add your first item to keep track of your belongings.', textAlign: TextAlign.center),
+      const SizedBox(height: 18),
+      FilledButton.icon(onPressed: _openAddItem, icon: const Icon(Icons.add), label: const Text('Add your first item')),
+    ]));
+    return Column(children: _items.map((item) => Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: _panel(Row(children: [
+        _buildItemImage(item.imagePath), const SizedBox(width: 16),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(item.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6), Text('At: ${item.location}'),
+        ])),
+        IconButton(tooltip: 'Delete item', onPressed: item.id == null ? null : () => _confirmDelete(item),
+          icon: const Icon(Icons.delete_outline, color: Colors.red)),
+      ])),
+    )).toList());
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
-
-      // Dashboard navigation
+      backgroundColor: MemoraTheme.background,
       appBar: AppBar(
-        title: Text(
-          'Welcome, ${widget.user.username}',
-        ),
-        backgroundColor: Colors.deepPurple,
-
+        automaticallyImplyLeading: false,
+        backgroundColor: MemoraTheme.background,
+        title: const Row(children: [
+          Icon(Icons.auto_awesome, color: MemoraTheme.primary), SizedBox(width: 10),
+          Text('memora', style: TextStyle(color: MemoraTheme.textDark, fontWeight: FontWeight.w800)),
+        ]),
         actions: [
-          // Gemini AI feature
-          IconButton(
-            tooltip: 'Memora Gemini AI',
-            icon: const Icon(
-              Icons.auto_awesome,
-              color: Colors.white,
-            ),
-            onPressed: _openAddItem,
-          ),
-
-          // UC-03: patient's memories
-          IconButton(
-            tooltip: 'My Memories',
-            icon: const Icon(
-              Icons.photo_library,
-              color: Colors.white,
-            ),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => MemoryGalleryScreen(
-                  patientId: widget.user.id.toString(),
-                ),
-              ),
-            ),
-          ),
-
-          // Add new item
-          IconButton(
-            tooltip: 'Add Item',
-            icon: const Icon(
-              Icons.add,
-              color: Colors.white,
-            ),
-            onPressed: _openAddItem,
-          ),
+          IconButton(tooltip: 'Refresh', onPressed: _isLoading ? null : _loadItems, icon: const Icon(Icons.refresh)),
+          IconButton(tooltip: 'Sign out', onPressed: _loggingOut ? null : _logout, icon: const Icon(Icons.logout)),
+          const SizedBox(width: 8),
         ],
       ),
-
-      body: _isLoading
-          ? const Center(
-              child: CircularProgressIndicator(),
-            )
-
-          // Display database errors.
-          : _errorMessage != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.error_outline,
-                          size: 50,
-                          color: Colors.redAccent,
-                        ),
-
-                        const SizedBox(height: 15),
-
-                        Text(
-                          _errorMessage!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.white,
-                          ),
-                        ),
-
-                        const SizedBox(height: 15),
-
-                        ElevatedButton(
-                          onPressed: _loadItems,
-                          child: const Text('Retry'),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-
-              // Empty dashboard.
-              : _items.isEmpty
-                  ? Center(
-                      child: SingleChildScrollView(
-                        child: Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.memory,
-                                size: 100,
-                                color: Colors.white54,
-                              ),
-
-                              const SizedBox(height: 20),
-
-                              const Text(
-                                "Let's start tracking your memories!",
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 20,
-                                  color: Colors.white,
-                                ),
-                              ),
-
-                              const SizedBox(height: 30),
-
-                              // Existing voice feature
-                              VoiceCommandWidget(
-                                user: widget.user,
-                              ),
-
-                              const SizedBox(height: 30),
-
-                              // Quick access to Gemini AI
-                              ElevatedButton.icon(
-                                onPressed: _openAddItem,
-                                icon: const Icon(
-                                  Icons.auto_awesome,
-                                ),
-                                label: const Text(
-                                  'Try Memora Gemini AI',
-                                ),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: Colors.deepPurple,
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.all(16),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    )
-
-                  // Display registered belongings.
-                  : ListView.builder(
-                      itemCount: _items.length,
-                      itemBuilder: (context, index) {
-                        final item = _items[index];
-
-                        return ListTile(
-                          leading: _buildItemImage(
-                            item.imagePath,
-                          ),
-
-                          title: Text(
-                            item.name,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-
-                          subtitle: Text(
-                            'At: ${item.location}',
-                            style: const TextStyle(
-                              color: Colors.white54,
-                            ),
-                          ),
-
-                          trailing: IconButton(
-                            tooltip: 'Delete item',
-                            icon: const Icon(
-                              Icons.delete,
-                              color: Colors.redAccent,
-                            ),
-                            onPressed: item.id == null
-                                ? null
-                                : () => _deleteItem(item.id!),
-                          ),
-                        );
-                      },
-                    ),
+      body: SafeArea(child: LayoutBuilder(builder: (context, bounds) => Row(children: [
+        if (bounds.maxWidth >= 1050) _sidebar(),
+        Expanded(child: SingleChildScrollView(controller: _scroll,
+          padding: EdgeInsets.all(bounds.maxWidth < 600 ? 16 : 28),
+          child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1200),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              _welcome(), const SizedBox(height: 28),
+              const Text('Quick actions', style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 16),
+              LayoutBuilder(builder: (context, box) {
+                final columns = box.maxWidth >= 1000 ? 4 : box.maxWidth >= 480 ? 2 : 1;
+                final width = (box.maxWidth - 16 * (columns - 1)) / columns;
+                return Wrap(spacing: 16, runSpacing: 16, children: [
+                  SizedBox(width: width, child: _action(Icons.auto_awesome, 'Gemini AI', 'Understand your photos.', _openAddItem)),
+                  SizedBox(width: width, child: _action(Icons.photo_library_outlined, 'My memories', 'Revisit meaningful moments.', _openMemoryGallery)),
+                  SizedBox(width: width, child: _action(Icons.add_circle_outline, 'Add an item', 'Remember where things are.', _openAddItem)),
+                  SizedBox(width: width, child: _action(Icons.inventory_2_outlined, 'My belongings', _isLoading ? 'Loading items...' : _errorMessage != null ? 'Check your items' : '${_items.length} saved items', () => _goTo(_itemsKey))),
+                ]);
+              }),
+              const SizedBox(height: 24),
+              _panel(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('Voice assistant', style: TextStyle(fontSize: 23, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8), const Text('Tap the microphone and speak naturally.'),
+                const SizedBox(height: 16), Center(child: VoiceCommandWidget(user: widget.user)),
+              ]), key: _voiceKey),
+              const SizedBox(height: 28),
+              Container(key: _itemsKey, child: const Text('Your saved belongings', style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold))),
+              const SizedBox(height: 16), _belongings(),
+              const SizedBox(height: 24),
+              const Text('Memora • Recall. Organize. Thrive.', textAlign: TextAlign.center,
+                style: TextStyle(color: MemoraTheme.textMuted)),
+            ]),
+          )),
+        )),
+      ]))),
     );
   }
 }
