@@ -1,6 +1,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../services/database_service.dart';
 import '../models/item.dart';
@@ -9,8 +10,30 @@ import '../models/user.dart';
 import '../features/memory/ui/add_memory_screen.dart';
 import '../features/memory/ui/caregiver_insights_screen.dart';
 
+import '../features/caregiving/infrastructure/local_care_firebase.dart';
+
 import '../theme/memora_theme.dart';
 import '../caregiver_workspace_page.dart';
+
+// ============================================
+// ASSIGNED PATIENT MODEL
+// ============================================
+
+class _AssignedPatient {
+  final String id;
+  final String name;
+  final User? localUser;
+
+  const _AssignedPatient({
+    required this.id,
+    required this.name,
+    this.localUser,
+  });
+}
+
+// ============================================
+// CAREGIVER DASHBOARD
+// ============================================
 
 class CaregiverDashboardScreen extends StatefulWidget {
   const CaregiverDashboardScreen({super.key});
@@ -24,67 +47,266 @@ class _CaregiverDashboardScreenState
     extends State<CaregiverDashboardScreen> {
   final db = DatabaseService();
 
-  List<User> _users = [];
+  List<_AssignedPatient> _patients = [];
   List<Item> _items = [];
 
-  User? _selectedUser;
+  String? _selectedPatientId;
+  String _caregiverName = 'Caregiver';
 
-  static const String _demoPatientId =
-      'patient_demo_001';
-
-  bool _demoPatientSelected = false;
-  bool _loadingUsers = true;
+  bool _loadingPatients = true;
   bool _loadingItems = false;
 
+  String? _errorMessage;
+  String? _itemsError;
+
   int _selectionVersion = 0;
+
+  _AssignedPatient? get _selectedPatient {
+    for (final patient in _patients) {
+      if (patient.id == _selectedPatientId) {
+        return patient;
+      }
+    }
+
+    return null;
+  }
 
   @override
   void initState() {
     super.initState();
-    _loadAllUsers();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _loadAssignedPatients();
+      }
+    });
   }
 
   // ==========================================
-  // LOAD EXISTING PATIENTS
+  // REUSE AUTHENTICATED CAREGIVER SESSION
   // ==========================================
 
-  Future<void> _loadAllUsers() async {
-    try {
-      final users = await db.getAllUsers();
+  Future<FirebaseFirestore> _connectCaregiver() async {
+    if (!LocalCareFirebase.isConnected) {
+      throw StateError(
+        'Please return to the caregiver login screen '
+        'and sign in.',
+      );
+    }
 
-      if (!mounted) return;
+    return LocalCareFirebase.connect();
+  }
+
+  // ==========================================
+  // LOAD ASSIGNED PATIENTS FROM FIREBASE
+  // ==========================================
+
+  Future<void> _loadAssignedPatients() async {
+    final version = ++_selectionVersion;
+
+    setState(() {
+      _loadingPatients = true;
+      _loadingItems = false;
+      _errorMessage = null;
+      _itemsError = null;
+      _selectedPatientId = null;
+      _patients = [];
+      _items = [];
+    });
+
+    try {
+      if (!kDebugMode) {
+        throw StateError(
+          'Caregiver access is currently '
+          'available for local testing only.',
+        );
+      }
+
+      // Reuse the authenticated caregiver session.
+      final firestore = await _connectCaregiver();
+
+      final caregiverUid =
+          LocalCareFirebase.caregiverUid;
+
+      if (caregiverUid == null) {
+        throw StateError(
+          'Caregiver authentication is required.',
+        );
+      }
+
+      // Retrieve the authenticated caregiver.
+      final caregiverReference = firestore
+          .collection('caregivers')
+          .doc(caregiverUid);
+
+      final caregiver = await caregiverReference.get(
+        const GetOptions(source: Source.server),
+      );
+
+      final caregiverName =
+          caregiver.data()?['name'];
+
+      // Retrieve only this caregiver's assignments.
+      final assignments = await caregiverReference
+          .collection('assignedPatients')
+          .get(
+            const GetOptions(source: Source.server),
+          );
+
+      final assignedIds = assignments.docs
+          .map((document) => document.id)
+          .toSet();
+
+      // Match assigned patients with existing
+      // SQLite profiles for legacy functionality.
+      final localUsers = <String, User>{};
+
+      try {
+        final users = await db.getAllUsers();
+
+        for (final user in users) {
+          final uid = user.firebaseUid;
+
+          if (uid != null &&
+              assignedIds.contains(uid)) {
+            localUsers[uid] = user;
+          }
+        }
+      } catch (error) {
+        debugPrint(
+          'Local patient profiles unavailable.',
+        );
+      }
+
+      final patients = <_AssignedPatient>[];
+
+      for (final document in assignments.docs) {
+        final patientId = document.id;
+
+        final profile = await firestore
+            .collection('patients')
+            .doc(patientId)
+            .get(
+              const GetOptions(source: Source.server),
+            );
+
+        // Assignments must reference existing patients.
+        if (!profile.exists) {
+          continue;
+        }
+
+        final profileName = profile.data()?['name'];
+
+        final assignmentName =
+            document.data()['patientName'];
+
+        final name = profileName is String &&
+                profileName.trim().isNotEmpty
+            ? profileName
+            : assignmentName is String &&
+                    assignmentName.trim().isNotEmpty
+                ? assignmentName
+                : 'Patient';
+
+        patients.add(
+          _AssignedPatient(
+            id: patientId,
+            name: name,
+            localUser: localUsers[patientId],
+          ),
+        );
+      }
+
+      patients.sort(
+        (a, b) => a.name.toLowerCase().compareTo(
+          b.name.toLowerCase(),
+        ),
+      );
+
+      if (!mounted ||
+          version != _selectionVersion) {
+        return;
+      }
 
       setState(() {
-        _users = users;
+        _patients = patients;
+
+        _caregiverName =
+            caregiverName is String &&
+                    caregiverName.trim().isNotEmpty
+                ? caregiverName
+                : 'Caregiver';
+
+        _loadingPatients = false;
       });
+
+      debugPrint(
+        'Assigned patient profiles loaded: '
+        '${patients.length}',
+      );
+
     } catch (error) {
-      debugPrint('Unable to load patients: $error');
-    } finally {
-      if (mounted) {
-        setState(() {
-          _loadingUsers = false;
-        });
+      if (!mounted ||
+          version != _selectionVersion) {
+        return;
       }
+
+      setState(() {
+        _errorMessage = error.toString();
+        _loadingPatients = false;
+      });
     }
   }
 
   // ==========================================
-  // LOAD PATIENT BELONGINGS
+  // PATIENT SELECTION
   // ==========================================
 
-  Future<void> _loadItemsForUser(User user) async {
+  Future<void> _selectPatient(
+    String patientId,
+  ) async {
     final version = ++_selectionVersion;
 
     setState(() {
-      _demoPatientSelected = false;
-      _selectedUser = user;
+      _selectedPatientId = patientId;
       _items = [];
+      _itemsError = null;
+      _loadingItems = false;
+    });
+
+    final patient = _selectedPatient;
+
+    if (patient == null) return;
+
+    await _loadBelongings(patient, version);
+
+    if (!mounted ||
+        version != _selectionVersion) {
+      return;
+    }
+
+    _openWorkspace(patient);
+  }
+
+  // ==========================================
+  // LOAD EXISTING LOCAL BELONGINGS
+  // ==========================================
+
+  Future<void> _loadBelongings(
+    _AssignedPatient patient,
+    int version,
+  ) async {
+    final localId = patient.localUser?.id;
+
+    if (localId == null) return;
+
+    setState(() {
       _loadingItems = true;
     });
 
     try {
       final items =
-          await db.getItemsByUserId(user.id!);
+          await db.getItemsByUserId(localId);
 
       if (!mounted ||
           version != _selectionVersion) {
@@ -95,9 +317,8 @@ class _CaregiverDashboardScreenState
         _items = items;
         _loadingItems = false;
       });
-    } catch (error) {
-      debugPrint('Unable to load items: $error');
 
+    } catch (error) {
       if (!mounted ||
           version != _selectionVersion) {
         return;
@@ -105,122 +326,49 @@ class _CaregiverDashboardScreenState
 
       setState(() {
         _loadingItems = false;
+        _itemsError =
+            'Unable to load local patient belongings.';
       });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Unable to load the selected patient.',
-          ),
-        ),
-      );
     }
   }
 
   // ==========================================
-  // DEVELOPMENT PATIENT
+  // OPEN PATIENT-SPECIFIC WORKSPACE
   // ==========================================
 
-  void _selectDemoPatient() {
-    if (!kDebugMode) return;
+  void _openWorkspace(_AssignedPatient patient) {
+    if (!LocalCareFirebase.isConnected) {
+      return;
+    }
 
-    _selectionVersion++;
-
-    setState(() {
-      _demoPatientSelected = true;
-      _selectedUser = null;
-      _items = [];
-      _loadingItems = false;
-    });
-
-    _openCaregiverWorkspace();
-  }
-
-  void _openCaregiverWorkspace() {
-    if (!kDebugMode || !_demoPatientSelected) {
+    if (!_patients.any(
+      (item) => item.id == patient.id,
+    )) {
       return;
     }
 
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => const CaregiverPreviewPage(
-          patientId: 'patient_demo_001',
-          patientName: 'Patient A',
-          caregiverName: 'Caregiver',
-        ),
-      ),
-    );
-  }
 
-  // ==========================================
-  // REGISTERED PATIENT WORKSPACE
-  // ==========================================
-
-  void _openRegisteredPatientWorkspace(User patient) {
-    final patientId = patient.firebaseUid;
-
-    // Only approved dummy patients can access
-    // our local Firebase workspace for now.
-    if (!CaregiverPreviewPage.isTestPatient(patientId)) {
-      return;
-    }
-
-    Navigator.push(
-      context,
       MaterialPageRoute(
         builder: (_) => CaregiverPreviewPage(
-          patientId: patientId!,
-          patientName: patient.username,
-          caregiverName: 'Caregiver',
+          patientId: patient.id,
+          patientName: patient.name,
+          caregiverName: _caregiverName,
         ),
       ),
     );
   }
 
   // ==========================================
-  // PATIENT SELECTION
-  // ==========================================
-
-  Future<void> _selectRegisteredPatient(
-    User patient,
-  ) async {
-    debugPrint('Selected patient: ${patient.username}');
-debugPrint('Patient Firebase UID: ${patient.firebaseUid}');
-debugPrint(
-  'Configured test UIDs: '
-  '${const String.fromEnvironment('MEMORA_TEST_PATIENT_UIDS')}',
-);
-debugPrint(
-  'Workspace allowed: '
-  '${CaregiverPreviewPage.isTestPatient(patient.firebaseUid)}',
-);
-    final loading = _loadItemsForUser(patient);
-    final version = _selectionVersion;
-
-    await loading;
-
-    if (!mounted ||
-        version != _selectionVersion ||
-        _selectedUser != patient) {
-      return;
-    }
-
-    // Open the workspace belonging to this patient.
-    if (CaregiverPreviewPage.isTestPatient(
-      patient.firebaseUid,
-    )) {
-      _openRegisteredPatientWorkspace(patient);
-    }
-  }
-
-  // ==========================================
-  // MAIN SCREEN
+  // MAIN DASHBOARD
   // ==========================================
 
   @override
   Widget build(BuildContext context) {
-    final selectedUser = _selectedUser;
+    final selectedPatient = _selectedPatient;
+    final localUser = selectedPatient?.localUser;
+    final localId = localUser?.id;
 
     return Scaffold(
       backgroundColor: MemoraTheme.background,
@@ -228,14 +376,18 @@ debugPrint(
       appBar: AppBar(
         title: Row(
           mainAxisSize: MainAxisSize.min,
+
           children: [
             Container(
               width: 38,
               height: 38,
+
               decoration: BoxDecoration(
                 color: MemoraTheme.primary,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius:
+                    BorderRadius.circular(12),
               ),
+
               child: const Icon(
                 Icons.auto_awesome_rounded,
                 color: MemoraTheme.gold,
@@ -247,6 +399,7 @@ debugPrint(
 
             const Text(
               'memora',
+
               style: TextStyle(
                 color: MemoraTheme.textDark,
                 fontWeight: FontWeight.w800,
@@ -256,16 +409,35 @@ debugPrint(
         ),
 
         actions: [
-          if (selectedUser != null)
+          IconButton(
+            tooltip: 'Refresh assigned patients',
+
+            onPressed: _loadingPatients
+                ? null
+                : _loadAssignedPatients,
+
+            icon: const Icon(
+              Icons.refresh_rounded,
+            ),
+          ),
+
+          // Preserve existing insights functionality.
+          if (localUser != null && localId != null)
             IconButton(
-              icon: const Icon(Icons.insights_outlined),
               tooltip: 'Patient insights',
+
+              icon: const Icon(
+                Icons.insights_outlined,
+              ),
+
               onPressed: () => Navigator.push(
                 context,
+
                 MaterialPageRoute(
-                  builder: (_) => CaregiverInsightsScreen(
-                    patientId: selectedUser.id.toString(),
-                    patientName: selectedUser.username,
+                  builder: (_) =>
+                      CaregiverInsightsScreen(
+                    patientId: localId.toString(),
+                    patientName: localUser.username,
                   ),
                 ),
               ),
@@ -276,23 +448,27 @@ debugPrint(
       ),
 
       // Preserve existing Add Memory functionality.
-      floatingActionButton: selectedUser == null
-          ? null
-          : FloatingActionButton.extended(
-              icon: const Icon(
-                Icons.add_a_photo_outlined,
-              ),
-              label: const Text('Add Memory'),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => AddMemoryScreen(
-                    patientId: selectedUser.id.toString(),
-                    caregiverName: 'Caregiver',
+      floatingActionButton:
+          localUser == null || localId == null
+              ? null
+              : FloatingActionButton.extended(
+                  icon: const Icon(
+                    Icons.add_a_photo_outlined,
+                  ),
+
+                  label: const Text('Add Memory'),
+
+                  onPressed: () => Navigator.push(
+                    context,
+
+                    MaterialPageRoute(
+                      builder: (_) => AddMemoryScreen(
+                        patientId: localId.toString(),
+                        caregiverName: _caregiverName,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
 
       body: SafeArea(
         child: Center(
@@ -313,6 +489,7 @@ debugPrint(
 
                 Text(
                   'Select your patient',
+
                   style: Theme.of(context)
                       .textTheme
                       .titleLarge,
@@ -324,18 +501,30 @@ debugPrint(
 
                 const SizedBox(height: 24),
 
-                if (_demoPatientSelected)
-                  _buildSelectedDemoPatient()
-                else if (selectedUser != null) ...[
-                  _buildSelectedRegisteredPatient(
-                    selectedUser,
-                  ),
+                if (selectedPatient != null) ...[
+                  _buildPatientCard(selectedPatient),
 
                   const SizedBox(height: 24),
 
-                  _buildBelongings(),
-                ] else
+                  if (localId != null)
+                    _buildBelongings(),
+
+                ] else if (!_loadingPatients &&
+                    _errorMessage == null)
                   _buildWelcomeCard(),
+
+                const SizedBox(height: 20),
+
+                const Text(
+                  'Local development environment',
+
+                  textAlign: TextAlign.center,
+
+                  style: TextStyle(
+                    color: MemoraTheme.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
               ],
             ),
           ),
@@ -357,19 +546,21 @@ debugPrint(
         borderRadius: BorderRadius.circular(24),
       ),
 
-      child: const Column(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+
         children: [
-          Icon(
+          const Icon(
             Icons.volunteer_activism_outlined,
             color: MemoraTheme.gold,
             size: 34,
           ),
 
-          SizedBox(height: 18),
+          const SizedBox(height: 18),
 
-          Text(
+          const Text(
             'YOUR CAREGIVER PORTAL',
+
             style: TextStyle(
               color: MemoraTheme.gold,
               fontSize: 12,
@@ -378,10 +569,11 @@ debugPrint(
             ),
           ),
 
-          SizedBox(height: 12),
+          const SizedBox(height: 12),
 
-          Text(
+          const Text(
             'Care with confidence.',
+
             style: TextStyle(
               color: Colors.white,
               fontSize: 32,
@@ -389,12 +581,14 @@ debugPrint(
             ),
           ),
 
-          SizedBox(height: 12),
+          const SizedBox(height: 12),
 
           Text(
-            'Select a patient to access their '
-            'personalized care workspace.',
-            style: TextStyle(
+            'Welcome, $_caregiverName. '
+            'Select an assigned patient to manage '
+            'their personalized care.',
+
+            style: const TextStyle(
               color: MemoraTheme.softGreen,
               fontSize: 16,
               height: 1.5,
@@ -406,7 +600,7 @@ debugPrint(
   }
 
   // ==========================================
-  // PATIENT SELECTOR
+  // AUTOMATIC PATIENT DROPDOWN
   // ==========================================
 
   Widget _buildPatientSelector() {
@@ -416,6 +610,7 @@ debugPrint(
       decoration: BoxDecoration(
         color: MemoraTheme.surface,
         borderRadius: BorderRadius.circular(20),
+
         border: Border.all(
           color: MemoraTheme.border,
         ),
@@ -425,93 +620,114 @@ debugPrint(
         crossAxisAlignment: CrossAxisAlignment.start,
 
         children: [
-          const Text(
-            'Patient',
-            style: TextStyle(
+          Text(
+            'Assigned patients (${_patients.length})',
+
+            style: const TextStyle(
               color: MemoraTheme.textDark,
               fontSize: 16,
               fontWeight: FontWeight.w700,
             ),
           ),
 
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
 
-          InputDecorator(
-            decoration: const InputDecoration(
-              prefixIcon: Icon(
-                Icons.person_outline_rounded,
-              ),
-            ),
-
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<Object>(
-                isExpanded: true,
-
-                dropdownColor: MemoraTheme.surface,
-
-                iconEnabledColor: MemoraTheme.primary,
-
-                style: const TextStyle(
-                  color: MemoraTheme.textDark,
-                  fontSize: 16,
-                ),
-
-                hint: const Text(
-                  'Choose a patient',
-                  style: TextStyle(
-                    color: MemoraTheme.textMuted,
-                  ),
-                ),
-
-                value: _demoPatientSelected
-                    ? _demoPatientId
-                    : _selectedUser,
-
-                items: [
-                  if (kDebugMode)
-                    const DropdownMenuItem<Object>(
-                      value: _demoPatientId,
-                      child: Text('Patient A (Demo)'),
-                    ),
-
-                  ..._users.map((user) {
-                    return DropdownMenuItem<Object>(
-                      value: user,
-                      child: Text(
-                        user.username,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    );
-                  }),
-                ],
-
-                onChanged: (value) async {
-                  if (value == _demoPatientId) {
-                    _selectDemoPatient();
-
-                  } else if (value is User) {
-                    await _selectRegisteredPatient(
-                      value,
-                    );
-                  }
-                },
-              ),
-            ),
-          ),
-
-          if (_loadingUsers) ...[
-            const SizedBox(height: 12),
-
+          if (_loadingPatients) ...[
             const LinearProgressIndicator(
               color: MemoraTheme.primary,
             ),
-          ],
+
+            const SizedBox(height: 12),
+
+            const Text(
+              'Loading assigned patients...',
+
+              style: TextStyle(
+                color: MemoraTheme.textMuted,
+              ),
+            ),
+
+          ] else if (_errorMessage != null) ...[
+            Text(
+              _errorMessage!,
+
+              style: TextStyle(
+                color: Theme.of(context)
+                    .colorScheme
+                    .error,
+              ),
+            ),
+
+            const SizedBox(height: 12),
+
+            OutlinedButton.icon(
+              onPressed: _loadAssignedPatients,
+
+              icon: const Icon(Icons.refresh),
+
+              label: const Text('Try again'),
+            ),
+
+          ] else if (_patients.isEmpty)
+            const Text(
+              'No patient profiles are currently '
+              'assigned to this caregiver.',
+
+              style: TextStyle(
+                color: MemoraTheme.textMuted,
+              ),
+            )
+
+          else
+            InputDecorator(
+              decoration: const InputDecoration(
+                prefixIcon: Icon(
+                  Icons.person_outline_rounded,
+                ),
+              ),
+
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  isExpanded: true,
+
+                  dropdownColor: MemoraTheme.surface,
+
+                  iconEnabledColor:
+                      MemoraTheme.primary,
+
+                  value: _selectedPatientId,
+
+                  hint: const Text(
+                    'Choose a patient',
+                  ),
+
+                  items: _patients.map((patient) {
+                    return DropdownMenuItem<String>(
+                      value: patient.id,
+
+                      child: Text(
+                        patient.name,
+                        overflow:
+                            TextOverflow.ellipsis,
+                      ),
+                    );
+                  }).toList(),
+
+                  onChanged: (value) async {
+                    if (value != null) {
+                      await _selectPatient(value);
+                    }
+                  },
+                ),
+              ),
+            ),
 
           const SizedBox(height: 16),
 
           const Text(
-            'Choose the patient whose care you '
-            'would like to manage.',
+            'Only patients assigned to your '
+            'caregiver account appear here.',
+
             style: TextStyle(
               color: MemoraTheme.textMuted,
               height: 1.5,
@@ -523,7 +739,7 @@ debugPrint(
   }
 
   // ==========================================
-  // INITIAL WELCOME CARD
+  // WELCOME CARD
   // ==========================================
 
   Widget _buildWelcomeCard() {
@@ -555,6 +771,7 @@ debugPrint(
               children: [
                 Text(
                   'Personalized everyday care',
+
                   style: TextStyle(
                     color: MemoraTheme.textDark,
                     fontSize: 18,
@@ -565,8 +782,10 @@ debugPrint(
                 SizedBox(height: 8),
 
                 Text(
-                  'Support your patients and stay '
-                  'informed about their daily progress.',
+                  'Select an assigned patient to view '
+                  'their routines, care team, '
+                  'well-being and alerts.',
+
                   style: TextStyle(
                     color: MemoraTheme.textMuted,
                     height: 1.5,
@@ -581,65 +800,12 @@ debugPrint(
   }
 
   // ==========================================
-  // SELECTED DEVELOPMENT PATIENT
+  // SELECTED PATIENT CARD
   // ==========================================
 
-  Widget _buildSelectedDemoPatient() {
-    return _buildPatientCard(
-      name: 'Patient A',
-      subtitle: 'Development patient',
-      description:
-          'Access the care team, daily routines, '
-          'shift handover, well-being and alerts.',
-      onOpen: _openCaregiverWorkspace,
-    );
-  }
-
-  // ==========================================
-  // SELECTED REGISTERED PATIENT
-  // ==========================================
-
-  Widget _buildSelectedRegisteredPatient(
-    User patient,
+  Widget _buildPatientCard(
+    _AssignedPatient patient,
   ) {
-    final canOpenWorkspace =
-        CaregiverPreviewPage.isTestPatient(
-      patient.firebaseUid,
-    );
-
-    return _buildPatientCard(
-      name: patient.username,
-
-      subtitle: canOpenWorkspace
-          ? 'Registered test patient'
-          : 'Registered patient',
-
-      description: canOpenWorkspace
-          ? 'Manage ${patient.username}\'s care team, '
-              'daily routines, shift handover, '
-              'well-being and alerts.'
-          : 'Care workspace access is not enabled '
-              'for this patient. Existing belongings '
-              'and memory features remain available.',
-
-      onOpen: canOpenWorkspace
-          ? () => _openRegisteredPatientWorkspace(
-                patient,
-              )
-          : null,
-    );
-  }
-
-  // ==========================================
-  // REUSABLE PATIENT PROFILE CARD
-  // ==========================================
-
-  Widget _buildPatientCard({
-    required String name,
-    required String subtitle,
-    required String description,
-    VoidCallback? onOpen,
-  }) {
     return Container(
       padding: const EdgeInsets.all(24),
 
@@ -662,6 +828,7 @@ debugPrint(
                 radius: 26,
                 backgroundColor: MemoraTheme.softGreen,
                 foregroundColor: MemoraTheme.primary,
+
                 child: Icon(
                   Icons.person_outline_rounded,
                 ),
@@ -676,7 +843,8 @@ debugPrint(
 
                   children: [
                     Text(
-                      name,
+                      patient.name,
+
                       style: const TextStyle(
                         color: MemoraTheme.textDark,
                         fontSize: 20,
@@ -686,14 +854,20 @@ debugPrint(
 
                     const SizedBox(height: 4),
 
-                    Text(
-                      subtitle,
-                      style: const TextStyle(
+                    const Text(
+                      'Assigned patient',
+
+                      style: TextStyle(
                         color: MemoraTheme.textMuted,
                       ),
                     ),
                   ],
                 ),
+              ),
+
+              const Icon(
+                Icons.verified_user_outlined,
+                color: MemoraTheme.primary,
               ),
             ],
           ),
@@ -701,28 +875,29 @@ debugPrint(
           const SizedBox(height: 20),
 
           Text(
-            description,
+            'Manage ${patient.name}\'s care team, '
+            'daily routines, shift handover, '
+            'well-being and alerts.',
+
             style: const TextStyle(
               color: MemoraTheme.textMuted,
               height: 1.5,
             ),
           ),
 
-          if (onOpen != null) ...[
-            const SizedBox(height: 20),
+          const SizedBox(height: 20),
 
-            FilledButton.icon(
-              onPressed: onOpen,
+          FilledButton.icon(
+            onPressed: () => _openWorkspace(patient),
 
-              icon: const Icon(
-                Icons.arrow_forward_rounded,
-              ),
-
-              label: const Text(
-                'Open care workspace',
-              ),
+            icon: const Icon(
+              Icons.arrow_forward_rounded,
             ),
-          ],
+
+            label: const Text(
+              'Open care workspace',
+            ),
+          ),
         ],
       ),
     );
@@ -747,6 +922,7 @@ debugPrint(
       children: [
         Text(
           'Patient belongings',
+
           style: Theme.of(context)
               .textTheme
               .titleLarge,
@@ -754,14 +930,27 @@ debugPrint(
 
         const SizedBox(height: 14),
 
-        if (_items.isEmpty)
+        if (_itemsError != null)
+          Text(
+            _itemsError!,
+
+            style: TextStyle(
+              color: Theme.of(context)
+                  .colorScheme
+                  .error,
+            ),
+          )
+
+        else if (_items.isEmpty)
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(24),
 
             decoration: BoxDecoration(
               color: MemoraTheme.surface,
-              borderRadius: BorderRadius.circular(18),
+
+              borderRadius:
+                  BorderRadius.circular(18),
 
               border: Border.all(
                 color: MemoraTheme.border,
@@ -780,6 +969,7 @@ debugPrint(
 
                 Text(
                   'No belongings recorded yet.',
+
                   style: TextStyle(
                     color: MemoraTheme.textMuted,
                   ),
@@ -794,7 +984,8 @@ debugPrint(
             elevation: 0,
 
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
+              borderRadius:
+                  BorderRadius.circular(18),
 
               side: const BorderSide(
                 color: MemoraTheme.border,
@@ -802,11 +993,15 @@ debugPrint(
             ),
 
             child: ListTile(
-              contentPadding: const EdgeInsets.all(16),
+              contentPadding:
+                  const EdgeInsets.all(16),
 
               leading: const CircleAvatar(
-                backgroundColor: MemoraTheme.softGreen,
-                foregroundColor: MemoraTheme.primary,
+                backgroundColor:
+                    MemoraTheme.softGreen,
+
+                foregroundColor:
+                    MemoraTheme.primary,
 
                 child: Icon(
                   Icons.inventory_2_outlined,

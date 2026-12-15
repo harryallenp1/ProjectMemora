@@ -1,8 +1,10 @@
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import 'caregiver_dashboard_screen.dart';
 import '../theme/memora_theme.dart';
+import '../features/caregiving/infrastructure/local_care_firebase.dart';
 
 class CaregiverLoginScreen extends StatefulWidget {
   const CaregiverLoginScreen({super.key});
@@ -14,40 +16,132 @@ class CaregiverLoginScreen extends StatefulWidget {
 
 class _CaregiverLoginScreenState
     extends State<CaregiverLoginScreen> {
+  final TextEditingController emailController =
+      TextEditingController(
+    text: 'caregiver_test@memora.example.com',
+  );
 
-  final TextEditingController usernameController =
+  final TextEditingController passwordController =
       TextEditingController();
 
   final GlobalKey<FormState> _formKey =
       GlobalKey<FormState>();
 
+  bool _busy = false;
+  bool _hidePassword = true;
+
+  String? _errorMessage;
+
   // ==========================================
-  // CAREGIVER LOGIN
+  // CAREGIVER FIREBASE LOGIN
   // ==========================================
 
-  void _login() {
-    if (!(_formKey.currentState?.validate() ?? false)) {
+  Future<void> _login() async {
+    if (_busy ||
+        !(_formKey.currentState?.validate() ?? false)) {
       return;
     }
 
     FocusScope.of(context).unfocus();
 
-    // Existing caregiver dashboard navigation.
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (_) => CaregiverDashboardScreen(),
-      ),
-    );
+    setState(() {
+      _busy = true;
+      _errorMessage = null;
+    });
+
+    try {
+      await LocalCareFirebase.connect(
+        email: emailController.text.trim(),
+        password: passwordController.text,
+      );
+
+      if (!mounted) {
+        await LocalCareFirebase.signOut();
+        return;
+      }
+
+      passwordController.clear();
+
+      // Open the dashboard only after successful
+      // Firebase caregiver authentication.
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              const CaregiverDashboardScreen(),
+        ),
+      );
+
+      // End the caregiver session when returning
+      // from the caregiver dashboard.
+      await LocalCareFirebase.signOut();
+
+    } on FirebaseAuthException catch (error) {
+      if (!mounted) return;
+
+      String message;
+
+      switch (error.code) {
+        case 'invalid-email':
+          message = 'Enter a valid email address.';
+          break;
+
+        case 'invalid-credential':
+        case 'wrong-password':
+        case 'user-not-found':
+          message = 'Invalid email or password.';
+          break;
+
+        case 'network-request-failed':
+          message =
+              'Check that the Firebase emulator is running.';
+          break;
+
+        case 'user-disabled':
+          message = 'This caregiver account is disabled.';
+          break;
+
+        case 'too-many-requests':
+          message =
+              'Too many attempts. Please try again later.';
+          break;
+
+        default:
+          message =
+              'Unable to sign in. Check your credentials.';
+      }
+
+      setState(() {
+        _errorMessage = message;
+      });
+
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        _errorMessage =
+            'Unable to connect to the caregiver service. '
+            'Check that the Firebase emulators are running.';
+      });
+
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
+    }
   }
 
   void _returnToPatientLogin() {
+    if (_busy) return;
+
     Navigator.of(context).maybePop();
   }
 
   @override
   void dispose() {
-    usernameController.dispose();
+    emailController.dispose();
+    passwordController.dispose();
     super.dispose();
   }
 
@@ -98,20 +192,17 @@ class _CaregiverLoginScreenState
                                 children: [
                                   Expanded(
                                     flex: 11,
-                                    child:
-                                        _buildCarePanel(),
+                                    child: _buildCarePanel(),
                                   ),
 
                                   const SizedBox(width: 24),
 
                                   Expanded(
                                     flex: 10,
-                                    child:
-                                        _buildLoginPanel(),
+                                    child: _buildLoginPanel(),
                                   ),
                                 ],
                               )
-
                             : _buildLoginPanel(),
                       ),
 
@@ -182,7 +273,8 @@ class _CaregiverLoginScreenState
         ),
 
         OutlinedButton.icon(
-          onPressed: _returnToPatientLogin,
+          onPressed:
+              _busy ? null : _returnToPatientLogin,
 
           icon: const Icon(
             Icons.arrow_back_rounded,
@@ -293,8 +385,7 @@ class _CaregiverLoginScreenState
                                 color: MemoraTheme.gold,
                                 fontSize: 12,
                                 letterSpacing: 1.7,
-                                fontWeight:
-                                    FontWeight.bold,
+                                fontWeight: FontWeight.bold,
                               ),
                             ),
                           ),
@@ -432,8 +523,7 @@ class _CaregiverLoginScreenState
 
               child: Center(
                 child: ConstrainedBox(
-                  constraints:
-                      const BoxConstraints(
+                  constraints: const BoxConstraints(
                     maxWidth: 430,
                   ),
 
@@ -495,8 +585,7 @@ class _CaregiverLoginScreenState
                                 color: MemoraTheme.primary,
                                 fontSize: 10,
                                 letterSpacing: 1.3,
-                                fontWeight:
-                                    FontWeight.w800,
+                                fontWeight: FontWeight.w800,
                               ),
                             ),
                           ),
@@ -529,10 +618,14 @@ class _CaregiverLoginScreenState
                           ),
                         ),
 
-                        const SizedBox(height: 34),
+                        const SizedBox(height: 30),
+
+                        // ==================================
+                        // CAREGIVER EMAIL
+                        // ==================================
 
                         const Text(
-                          'Caregiver name',
+                          'Caregiver email',
 
                           style: TextStyle(
                             color: MemoraTheme.textDark,
@@ -544,96 +637,180 @@ class _CaregiverLoginScreenState
                         const SizedBox(height: 10),
 
                         TextFormField(
-                          controller: usernameController,
+                          controller: emailController,
+
+                          enabled: !_busy,
+
+                          keyboardType:
+                              TextInputType.emailAddress,
 
                           textInputAction:
-                              TextInputAction.done,
+                              TextInputAction.next,
 
-                          textCapitalization:
-                              TextCapitalization.words,
+                          autocorrect: false,
 
-                          autofillHints: const [
-                            AutofillHints.name,
-                          ],
-
-                          onFieldSubmitted: (_) {
-                            _login();
-                          },
-
-                          style: const TextStyle(
-                            color: MemoraTheme.textDark,
-                            fontSize: 16,
-                          ),
-
-                          decoration: InputDecoration(
-                            hintText: 'e.g. Nurse Joy',
-
-                            hintStyle: const TextStyle(
-                              color: MemoraTheme.textMuted,
-                              fontSize: 15,
-                            ),
-
-                            prefixIcon: const Icon(
-                              Icons.person_outline_rounded,
-                              color: MemoraTheme.primary,
-                            ),
-
-                            filled: true,
-                            fillColor:
-                                const Color(0xFFFBFCFA),
-
-                            contentPadding:
-                                const EdgeInsets.symmetric(
-                              horizontal: 18,
-                              vertical: 20,
-                            ),
-
-                            border: OutlineInputBorder(
-                              borderRadius:
-                                  BorderRadius.circular(14),
-
-                              borderSide: const BorderSide(
-                                color: MemoraTheme.border,
-                              ),
-                            ),
-
-                            enabledBorder:
-                                OutlineInputBorder(
-                              borderRadius:
-                                  BorderRadius.circular(14),
-
-                              borderSide: const BorderSide(
-                                color: MemoraTheme.border,
-                              ),
-                            ),
-
-                            focusedBorder:
-                                OutlineInputBorder(
-                              borderRadius:
-                                  BorderRadius.circular(14),
-
-                              borderSide: const BorderSide(
-                                color: MemoraTheme.primary,
-                                width: 2,
-                              ),
-                            ),
+                          decoration: _inputDecoration(
+                            hintText: 'Enter your email',
+                            icon: Icons.email_outlined,
                           ),
 
                           validator: (value) {
                             if (value == null ||
                                 value.trim().isEmpty) {
-                              return
-                                  'Please enter your caregiver name.';
+                              return 'Enter your email.';
+                            }
+
+                            if (!RegExp(
+                              r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
+                            ).hasMatch(value.trim())) {
+                              return 'Enter a valid email.';
                             }
 
                             return null;
                           },
                         ),
 
+                        const SizedBox(height: 20),
+
+                        // ==================================
+                        // CAREGIVER PASSWORD
+                        // ==================================
+
+                        const Text(
+                          'Password',
+
+                          style: TextStyle(
+                            color: MemoraTheme.textDark,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                          ),
+                        ),
+
+                        const SizedBox(height: 10),
+
+                        TextFormField(
+                          controller: passwordController,
+
+                          enabled: !_busy,
+
+                          obscureText: _hidePassword,
+
+                          autocorrect: false,
+                          enableSuggestions: false,
+
+                          textInputAction:
+                              TextInputAction.done,
+
+                          onFieldSubmitted: (_) {
+                            _login();
+                          },
+
+                          decoration: _inputDecoration(
+                            hintText: 'Enter your password',
+                            icon: Icons.lock_outline,
+
+                            suffixIcon: IconButton(
+                              tooltip: _hidePassword
+                                  ? 'Show password'
+                                  : 'Hide password',
+
+                              icon: Icon(
+                                _hidePassword
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+
+                                color: MemoraTheme.primary,
+                              ),
+
+                              onPressed: _busy
+                                  ? null
+                                  : () {
+                                      setState(() {
+                                        _hidePassword =
+                                            !_hidePassword;
+                                      });
+                                    },
+                            ),
+                          ),
+
+                          validator: (value) {
+                            if (value == null ||
+                                value.isEmpty) {
+                              return 'Enter your password.';
+                            }
+
+                            return null;
+                          },
+                        ),
+
+                        const SizedBox(height: 16),
+
+                        const Text(
+                          'Local development account. '
+                          'Use emulator credentials only.',
+
+                          style: TextStyle(
+                            color: MemoraTheme.textMuted,
+                            fontSize: 12,
+                            height: 1.5,
+                          ),
+                        ),
+
+                        // ==================================
+                        // AUTHENTICATION ERROR
+                        // ==================================
+
+                        if (_errorMessage != null) ...[
+                          const SizedBox(height: 16),
+
+                          Container(
+                            padding:
+                                const EdgeInsets.all(14),
+
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFEEEE),
+
+                              borderRadius:
+                                  BorderRadius.circular(12),
+                            ),
+
+                            child: Row(
+                              crossAxisAlignment:
+                                  CrossAxisAlignment.start,
+
+                              children: [
+                                const Icon(
+                                  Icons.error_outline,
+                                  color: Colors.red,
+                                  size: 21,
+                                ),
+
+                                const SizedBox(width: 10),
+
+                                Expanded(
+                                  child: Text(
+                                    _errorMessage!,
+
+                                    style: const TextStyle(
+                                      color: Color(0xFFB42318),
+                                      fontSize: 13,
+                                      height: 1.5,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+
                         const SizedBox(height: 26),
 
+                        // ==================================
+                        // LOGIN BUTTON
+                        // ==================================
+
                         FilledButton(
-                          onPressed: _login,
+                          onPressed: _busy ? null : _login,
 
                           style: FilledButton.styleFrom(
                             backgroundColor:
@@ -650,31 +827,53 @@ class _CaregiverLoginScreenState
                             ),
                           ),
 
-                          child: const Row(
-                            mainAxisAlignment:
-                                MainAxisAlignment.center,
+                          child: _busy
+                              ? const Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.center,
 
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  'Login as caregiver',
+                                  children: [
+                                    SizedBox(
+                                      width: 20,
+                                      height: 20,
 
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight:
-                                        FontWeight.w700,
-                                  ),
+                                      child:
+                                          CircularProgressIndicator(
+                                        strokeWidth: 2.5,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+
+                                    SizedBox(width: 12),
+
+                                    Text('Signing in...'),
+                                  ],
+                                )
+                              : const Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.center,
+
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        'Login as caregiver',
+
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight:
+                                              FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+
+                                    SizedBox(width: 12),
+
+                                    Icon(
+                                      Icons.arrow_forward_rounded,
+                                      size: 21,
+                                    ),
+                                  ],
                                 ),
-                              ),
-
-                              SizedBox(width: 12),
-
-                              Icon(
-                                Icons.arrow_forward_rounded,
-                                size: 21,
-                              ),
-                            ],
-                          ),
                         ),
 
                         const SizedBox(height: 26),
@@ -686,8 +885,9 @@ class _CaregiverLoginScreenState
                         const SizedBox(height: 12),
 
                         TextButton.icon(
-                          onPressed:
-                              _returnToPatientLogin,
+                          onPressed: _busy
+                              ? null
+                              : _returnToPatientLogin,
 
                           icon: const Icon(
                             Icons.arrow_back_rounded,
@@ -707,8 +907,7 @@ class _CaregiverLoginScreenState
 
                             textStyle: const TextStyle(
                               fontSize: 15,
-                              fontWeight:
-                                  FontWeight.w600,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
@@ -746,9 +945,7 @@ class _CaregiverLoginScreenState
                                   'every day.',
 
                                   style: TextStyle(
-                                    color:
-                                        MemoraTheme.textMuted,
-
+                                    color: MemoraTheme.textMuted,
                                     fontSize: 13,
                                     height: 1.5,
                                   ),
@@ -765,6 +962,65 @@ class _CaregiverLoginScreenState
             ),
           );
         },
+      ),
+    );
+  }
+
+  // ==========================================
+  // REUSABLE INPUT DECORATION
+  // ==========================================
+
+  InputDecoration _inputDecoration({
+    required String hintText,
+    required IconData icon,
+    Widget? suffixIcon,
+  }) {
+    return InputDecoration(
+      hintText: hintText,
+
+      hintStyle: const TextStyle(
+        color: MemoraTheme.textMuted,
+        fontSize: 15,
+      ),
+
+      prefixIcon: Icon(
+        icon,
+        color: MemoraTheme.primary,
+      ),
+
+      suffixIcon: suffixIcon,
+
+      filled: true,
+      fillColor: const Color(0xFFFBFCFA),
+
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: 18,
+        vertical: 20,
+      ),
+
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+
+        borderSide: const BorderSide(
+          color: MemoraTheme.border,
+        ),
+      ),
+
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+
+        borderSide: const BorderSide(
+          color: MemoraTheme.border,
+        ),
+      ),
+
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+
+        borderSide: const BorderSide(
+          color: MemoraTheme.primary,
+          width: 2,
+        ),
       ),
     );
   }

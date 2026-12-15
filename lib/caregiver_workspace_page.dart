@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+
 import 'theme/memora_theme.dart';
 
 import 'features/caregiving/caregiving_module.dart';
@@ -21,29 +22,10 @@ class CaregiverPreviewPage extends StatefulWidget {
 
   const CaregiverPreviewPage({
     super.key,
-    this.patientId = 'patient_demo_001',
-    this.patientName = 'Patient A',
-    this.caregiverName = 'Caregiver',
+    required this.patientId,
+    required this.patientName,
+    required this.caregiverName,
   });
-
-  // Explicitly approved dummy patients for local testing.
-  static bool isTestPatient(String? patientId) {
-    if (!kDebugMode || patientId == null) {
-      return false;
-    }
-
-    const configuredIds = String.fromEnvironment(
-      'MEMORA_TEST_PATIENT_UIDS',
-    );
-
-    final allowedIds = configuredIds
-        .split(',')
-        .map((id) => id.trim())
-        .where((id) => id.isNotEmpty);
-
-    return patientId == 'patient_demo_001' ||
-        allowedIds.contains(patientId);
-  }
 
   @override
   State<CaregiverPreviewPage> createState() =>
@@ -65,38 +47,66 @@ class _CaregiverPreviewPageState
   }
 
   // ==========================================
-  // PATIENT-SPECIFIC FIREBASE INITIALIZATION
+  // VERIFY CAREGIVER ASSIGNMENT
   // ==========================================
 
   Future<void> _initialize() async {
-    final patientId = widget.patientId;
-
-    if (!CaregiverPreviewPage.isTestPatient(patientId)) {
+    if (!kDebugMode) {
       throw StateError(
-        'This patient is not enabled for local testing.',
+        'This workspace is currently for local testing.',
       );
     }
 
     final firestore =
         await LocalCareFirebase.connect();
 
-    // Store the selected test patient's profile.
-    // Merge preserves any existing document fields.
-    await firestore
+    final caregiverUid =
+        LocalCareFirebase.caregiverUid;
+
+    if (caregiverUid == null) {
+      throw StateError(
+        'Caregiver is not authenticated.',
+      );
+    }
+
+    final patientId = widget.patientId;
+
+    // Verify the caregiver-patient relationship.
+    final assignment = await firestore
+        .collection('caregivers')
+        .doc(caregiverUid)
+        .collection('assignedPatients')
+        .doc(patientId)
+        .get(const GetOptions(source: Source.server));
+
+    if (!assignment.exists) {
+      throw StateError(
+        'You are not assigned to this patient.',
+      );
+    }
+
+    // Verify the existing patient profile.
+    final patient = await firestore
         .collection('patients')
         .doc(patientId)
-        .set({
-          'name': widget.patientName,
-          'developmentOnly': true,
-        }, SetOptions(merge: true));
+        .get(const GetOptions(source: Source.server));
 
+    if (!patient.exists) {
+      throw StateError(
+        'The assigned patient profile does not exist.',
+      );
+    }
+
+    if (!mounted) return;
+
+    // Initialize patient-specific repositories.
     final caregivingRepository =
         FirestoreCaregivingRepository(firestore);
 
     final wellbeingRepository =
         FirestoreWellbeingRepository(firestore);
 
-    // Initialize UC-02 for the selected patient.
+    // Initialize UC-02.
     final caregiving =
         await CaregivingModule.createViewModel(
       patientId: patientId,
@@ -109,7 +119,7 @@ class _CaregiverPreviewPageState
     }
 
     try {
-      // Initialize UC-04 for the same patient.
+      // Initialize UC-04.
       final wellbeing = WellbeingModule.create(
         patientId: patientId,
         repository: wellbeingRepository,
@@ -183,7 +193,6 @@ class _CaregiverPreviewPageState
           return CaregiverWorkspace(
             caregivingViewModel: _caregiving!,
             wellbeingViewModel: _wellbeing!,
-
             patientName: widget.patientName,
             caregiverName: widget.caregiverName,
           );
@@ -224,7 +233,7 @@ class _CaregiverPreviewPageState
             const SizedBox(height: 8),
 
             const Text(
-              'Connecting to patient records',
+              'Verifying caregiver access',
 
               style: TextStyle(
                 color: MemoraTheme.textMuted,
@@ -245,7 +254,7 @@ class _CaregiverPreviewPageState
       backgroundColor: MemoraTheme.background,
 
       appBar: AppBar(
-        title: const Text('Connection unavailable'),
+        title: const Text('Workspace unavailable'),
       ),
 
       body: Center(
@@ -266,7 +275,7 @@ class _CaregiverPreviewPageState
 
                   children: [
                     const Icon(
-                      Icons.cloud_off_outlined,
+                      Icons.lock_outline_rounded,
                       color: MemoraTheme.primary,
                       size: 48,
                     ),
@@ -286,11 +295,14 @@ class _CaregiverPreviewPageState
                     const SizedBox(height: 12),
 
                     const Text(
-                      'Check that the Firebase emulators '
-                      'are running and that the selected '
-                      'patient is enabled for local testing.',
+                      'Check your patient assignment '
+                      'and Firebase connection.',
 
                       textAlign: TextAlign.center,
+
+                      style: TextStyle(
+                        color: MemoraTheme.textMuted,
+                      ),
                     ),
 
                     const SizedBox(height: 20),

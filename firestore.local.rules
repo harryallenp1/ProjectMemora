@@ -4,18 +4,55 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function isTestPatient(patientId) {
-      return patientId in [
-        'patient_demo_001',
-        'RfviSYHbG3bZumlN5p03zTlIt9T2'
-      ];
+    function isSignedIn() {
+      return request.auth != null;
     }
 
-    match /patients/{patientId}/{document=**} {
-      allow read, write: if request.auth != null
-                         && isTestPatient(patientId);
+    function isAssignedCaregiver(patientId) {
+      return isSignedIn()
+        && exists(
+          /databases/$(database)/documents/caregivers/$(request.auth.uid)/assignedPatients/$(patientId)
+        );
     }
 
+    // Caregiver profile.
+    match /caregivers/{caregiverId} {
+      allow read: if isSignedIn()
+                  && request.auth.uid == caregiverId;
+
+      allow write: if false;
+
+      // Caregiver-patient relationships.
+      match /assignedPatients/{patientId} {
+        allow read: if isSignedIn()
+                    && request.auth.uid == caregiverId;
+
+        allow write: if false;
+      }
+    }
+
+    // Patient profile.
+    match /patients/{patientId} {
+      allow read, create, update:
+        if isAssignedCaregiver(patientId);
+
+      allow delete: if false;
+
+      // UC02 and UC04 records.
+      match /{collectionName}/{documentId} {
+        allow read, write:
+          if isAssignedCaregiver(patientId)
+          && collectionName in [
+            'caregivers',
+            'routines',
+            'handoverNotes',
+            'activityLogs',
+            'alerts'
+          ];
+      }
+    }
+
+    // Deny everything else.
     match /{document=**} {
       allow read, write: if false;
     }
