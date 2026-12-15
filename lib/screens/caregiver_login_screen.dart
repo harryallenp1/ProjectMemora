@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -10,22 +9,17 @@ class CaregiverLoginScreen extends StatefulWidget {
   const CaregiverLoginScreen({super.key});
 
   @override
-  State<CaregiverLoginScreen> createState() =>
-      _CaregiverLoginScreenState();
+  State<CaregiverLoginScreen> createState() => _CaregiverLoginScreenState();
 }
 
-class _CaregiverLoginScreenState
-    extends State<CaregiverLoginScreen> {
-  final TextEditingController emailController =
-      TextEditingController(
+class _CaregiverLoginScreenState extends State<CaregiverLoginScreen> {
+  final TextEditingController emailController = TextEditingController(
     text: 'caregiver_test@memora.example.com',
   );
 
-  final TextEditingController passwordController =
-      TextEditingController();
+  final TextEditingController passwordController = TextEditingController();
 
-  final GlobalKey<FormState> _formKey =
-      GlobalKey<FormState>();
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
 
   bool _busy = false;
   bool _hidePassword = true;
@@ -37,8 +31,7 @@ class _CaregiverLoginScreenState
   // ==========================================
 
   Future<void> _login() async {
-    if (_busy ||
-        !(_formKey.currentState?.validate() ?? false)) {
+    if (_busy || !(_formKey.currentState?.validate() ?? false)) {
       return;
     }
 
@@ -66,15 +59,13 @@ class _CaregiverLoginScreenState
       // Firebase caregiver authentication.
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
-          builder: (_) =>
-              const CaregiverDashboardScreen(),
+          builder: (_) => const CaregiverDashboardScreen(),
         ),
       );
 
       // End the caregiver session when returning
       // from the caregiver dashboard.
       await LocalCareFirebase.signOut();
-
     } on FirebaseAuthException catch (error) {
       if (!mounted) return;
 
@@ -92,8 +83,7 @@ class _CaregiverLoginScreenState
           break;
 
         case 'network-request-failed':
-          message =
-              'Check that the Firebase emulator is running.';
+          message = 'Check that the Firebase emulator is running.';
           break;
 
         case 'user-disabled':
@@ -101,28 +91,23 @@ class _CaregiverLoginScreenState
           break;
 
         case 'too-many-requests':
-          message =
-              'Too many attempts. Please try again later.';
+          message = 'Too many attempts. Please try again later.';
           break;
 
         default:
-          message =
-              'Unable to sign in. Check your credentials.';
+          message = 'Unable to sign in. Check your credentials.';
       }
 
       setState(() {
         _errorMessage = message;
       });
-
     } catch (error) {
       if (!mounted) return;
 
       setState(() {
-        _errorMessage =
-            'Unable to connect to the caregiver service. '
+        _errorMessage = 'Unable to connect to the caregiver service. '
             'Check that the Firebase emulators are running.';
       });
-
     } finally {
       if (mounted) {
         setState(() {
@@ -153,25 +138,20 @@ class _CaregiverLoginScreenState
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: MemoraTheme.background,
-
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final wide =
-                constraints.maxWidth >= 960;
+            final wide = constraints.maxWidth >= 960;
 
-            final compact =
-                constraints.maxWidth < 520;
+            final compact = constraints.maxWidth < 520;
 
-            final padding =
-                compact ? 16.0 : 36.0;
+            final padding = compact ? 16.0 : 36.0;
 
             return Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(
                   maxWidth: 1440,
                 ),
-
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
                     padding,
@@ -179,13 +159,10 @@ class _CaregiverLoginScreenState
                     padding,
                     20,
                   ),
-
                   child: Column(
                     children: [
                       _buildHeader(compact),
-
                       const SizedBox(height: 24),
-
                       Expanded(
                         child: wide
                             ? Row(
@@ -194,9 +171,7 @@ class _CaregiverLoginScreenState
                                     flex: 11,
                                     child: _buildCarePanel(),
                                   ),
-
                                   const SizedBox(width: 24),
-
                                   Expanded(
                                     flex: 10,
                                     child: _buildLoginPanel(),
@@ -205,14 +180,10 @@ class _CaregiverLoginScreenState
                               )
                             : _buildLoginPanel(),
                       ),
-
                       const SizedBox(height: 16),
-
                       const Text(
-                        'Memora • Recall. Organize. Thrive.',
-
+                        'Memora â€¢ Recall. Organize. Thrive.',
                         textAlign: TextAlign.center,
-
                         style: TextStyle(
                           color: MemoraTheme.textMuted,
                           fontSize: 12,
@@ -239,30 +210,22 @@ class _CaregiverLoginScreenState
         Container(
           width: 44,
           height: 44,
-
           decoration: BoxDecoration(
             color: MemoraTheme.primary,
-
-            borderRadius:
-                BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(14),
           ),
-
           child: const Icon(
             Icons.auto_awesome_rounded,
             color: MemoraTheme.gold,
             size: 25,
           ),
         ),
-
         const SizedBox(width: 10),
-
         Expanded(
           child: Text(
             'memora',
-
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-
             style: TextStyle(
               color: MemoraTheme.textDark,
               fontSize: compact ? 23 : 28,
@@ -271,35 +234,25 @@ class _CaregiverLoginScreenState
             ),
           ),
         ),
-
         OutlinedButton.icon(
-          onPressed:
-              _busy ? null : _returnToPatientLogin,
-
+          onPressed: _busy ? null : _returnToPatientLogin,
           icon: const Icon(
             Icons.arrow_back_rounded,
             size: 18,
           ),
-
           label: const Text('Patient Login'),
-
           style: OutlinedButton.styleFrom(
             foregroundColor: MemoraTheme.primary,
-
             minimumSize: const Size(0, 48),
-
             padding: EdgeInsets.symmetric(
               horizontal: compact ? 10 : 20,
               vertical: 12,
             ),
-
             side: const BorderSide(
               color: MemoraTheme.border,
             ),
-
             shape: RoundedRectangleBorder(
-              borderRadius:
-                  BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(14),
             ),
           ),
         ),
@@ -317,19 +270,15 @@ class _CaregiverLoginScreenState
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-
           colors: [
             Color(0xFF183C36),
             MemoraTheme.forest,
             Color(0xFF427467),
           ],
         ),
-
         borderRadius: BorderRadius.circular(28),
       ),
-
       clipBehavior: Clip.antiAlias,
-
       child: Stack(
         children: [
           const Positioned.fill(
@@ -339,33 +288,21 @@ class _CaregiverLoginScreenState
               ),
             ),
           ),
-
           LayoutBuilder(
             builder: (context, constraints) {
-              final padding =
-                  constraints.maxWidth < 500
-                      ? 30.0
-                      : 44.0;
+              final padding = constraints.maxWidth < 500 ? 30.0 : 44.0;
 
               return SingleChildScrollView(
                 padding: EdgeInsets.all(padding),
-
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
-                    minHeight:
-                        (constraints.maxHeight -
-                                padding * 2)
-                            .clamp(0.0, double.infinity)
-                            .toDouble(),
+                    minHeight: (constraints.maxHeight - padding * 2)
+                        .clamp(0.0, double.infinity)
+                        .toDouble(),
                   ),
-
                   child: Column(
-                    crossAxisAlignment:
-                        CrossAxisAlignment.start,
-
-                    mainAxisAlignment:
-                        MainAxisAlignment.spaceBetween,
-
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       const Row(
                         children: [
@@ -374,13 +311,10 @@ class _CaregiverLoginScreenState
                             color: MemoraTheme.gold,
                             size: 23,
                           ),
-
                           SizedBox(width: 10),
-
                           Expanded(
                             child: Text(
                               'CARE WITH CONFIDENCE',
-
                               style: TextStyle(
                                 color: MemoraTheme.gold,
                                 fontSize: 12,
@@ -391,45 +325,28 @@ class _CaregiverLoginScreenState
                           ),
                         ],
                       ),
-
                       Padding(
-                        padding:
-                            const EdgeInsets.symmetric(
+                        padding: const EdgeInsets.symmetric(
                           vertical: 55,
                         ),
-
                         child: Column(
-                          crossAxisAlignment:
-                              CrossAxisAlignment.start,
-
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
                               'Together,\nevery memory\nmatters.',
-
                               style: TextStyle(
                                 color: Colors.white,
-
-                                fontSize:
-                                    constraints.maxWidth <
-                                            500
-                                        ? 40
-                                        : 54,
-
-                                fontWeight:
-                                    FontWeight.w800,
-
+                                fontSize: constraints.maxWidth < 500 ? 40 : 54,
+                                fontWeight: FontWeight.w800,
                                 letterSpacing: -1.8,
                                 height: 1.1,
                               ),
                             ),
-
                             const SizedBox(height: 22),
-
                             const Text(
                               'Support your loved ones.\n'
                               'Stay connected.\n'
                               'Make every day more meaningful.',
-
                               style: TextStyle(
                                 color: Color(0xFFE0EDE5),
                                 fontSize: 19,
@@ -439,27 +356,20 @@ class _CaregiverLoginScreenState
                           ],
                         ),
                       ),
-
                       const Wrap(
                         spacing: 10,
                         runSpacing: 12,
-
                         children: [
                           _CareFeature(
-                            icon:
-                                Icons.photo_library_outlined,
+                            icon: Icons.photo_library_outlined,
                             label: 'Personal memories',
                           ),
-
                           _CareFeature(
-                            icon:
-                                Icons.volunteer_activism_outlined,
+                            icon: Icons.volunteer_activism_outlined,
                             label: 'Personalized care',
                           ),
-
                           _CareFeature(
-                            icon:
-                                Icons.favorite_border_rounded,
+                            icon: Icons.favorite_border_rounded,
                             label: 'Emotional well-being',
                           ),
                         ],
@@ -483,13 +393,10 @@ class _CaregiverLoginScreenState
     return Container(
       decoration: BoxDecoration(
         color: MemoraTheme.surface,
-
         borderRadius: BorderRadius.circular(28),
-
         border: Border.all(
           color: MemoraTheme.border,
         ),
-
         boxShadow: const [
           BoxShadow(
             color: Color(0x09233C38),
@@ -498,59 +405,39 @@ class _CaregiverLoginScreenState
           ),
         ],
       ),
-
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final padding =
-              constraints.maxWidth < 420
-                  ? 22.0
-                  : 36.0;
+          final padding = constraints.maxWidth < 420 ? 22.0 : 36.0;
 
           return SingleChildScrollView(
             padding: EdgeInsets.all(padding),
-
-            keyboardDismissBehavior:
-                ScrollViewKeyboardDismissBehavior.onDrag,
-
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                minHeight:
-                    (constraints.maxHeight -
-                            padding * 2)
-                        .clamp(0.0, double.infinity)
-                        .toDouble(),
+                minHeight: (constraints.maxHeight - padding * 2)
+                    .clamp(0.0, double.infinity)
+                    .toDouble(),
               ),
-
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(
                     maxWidth: 430,
                   ),
-
                   child: Form(
                     key: _formKey,
-
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
-
-                      crossAxisAlignment:
-                          CrossAxisAlignment.stretch,
-
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Align(
                           alignment: Alignment.centerLeft,
-
                           child: Container(
                             width: 70,
                             height: 70,
-
                             decoration: BoxDecoration(
                               color: MemoraTheme.softGreen,
-
-                              borderRadius:
-                                  BorderRadius.circular(21),
+                              borderRadius: BorderRadius.circular(21),
                             ),
-
                             child: const Icon(
                               Icons.volunteer_activism_outlined,
                               color: MemoraTheme.primary,
@@ -563,24 +450,17 @@ class _CaregiverLoginScreenState
 
                         Align(
                           alignment: Alignment.centerLeft,
-
                           child: Container(
-                            padding:
-                                const EdgeInsets.symmetric(
+                            padding: const EdgeInsets.symmetric(
                               horizontal: 13,
                               vertical: 9,
                             ),
-
                             decoration: BoxDecoration(
                               color: MemoraTheme.softGreen,
-
-                              borderRadius:
-                                  BorderRadius.circular(30),
+                              borderRadius: BorderRadius.circular(30),
                             ),
-
                             child: const Text(
                               'YOUR CAREGIVER PORTAL',
-
                               style: TextStyle(
                                 color: MemoraTheme.primary,
                                 fontSize: 10,
@@ -595,7 +475,6 @@ class _CaregiverLoginScreenState
 
                         const Text(
                           'Welcome, caregiver.',
-
                           style: TextStyle(
                             color: MemoraTheme.textDark,
                             fontSize: 34,
@@ -610,7 +489,6 @@ class _CaregiverLoginScreenState
                         const Text(
                           'Support the people who matter '
                           'most, one memory at a time.',
-
                           style: TextStyle(
                             color: MemoraTheme.textMuted,
                             fontSize: 16,
@@ -626,7 +504,6 @@ class _CaregiverLoginScreenState
 
                         const Text(
                           'Caregiver email',
-
                           style: TextStyle(
                             color: MemoraTheme.textDark,
                             fontWeight: FontWeight.w700,
@@ -638,25 +515,16 @@ class _CaregiverLoginScreenState
 
                         TextFormField(
                           controller: emailController,
-
                           enabled: !_busy,
-
-                          keyboardType:
-                              TextInputType.emailAddress,
-
-                          textInputAction:
-                              TextInputAction.next,
-
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
                           autocorrect: false,
-
                           decoration: _inputDecoration(
                             hintText: 'Enter your email',
                             icon: Icons.email_outlined,
                           ),
-
                           validator: (value) {
-                            if (value == null ||
-                                value.trim().isEmpty) {
+                            if (value == null || value.trim().isEmpty) {
                               return 'Enter your email.';
                             }
 
@@ -678,7 +546,6 @@ class _CaregiverLoginScreenState
 
                         const Text(
                           'Password',
-
                           style: TextStyle(
                             color: MemoraTheme.textDark,
                             fontWeight: FontWeight.w700,
@@ -690,52 +557,38 @@ class _CaregiverLoginScreenState
 
                         TextFormField(
                           controller: passwordController,
-
                           enabled: !_busy,
-
                           obscureText: _hidePassword,
-
                           autocorrect: false,
                           enableSuggestions: false,
-
-                          textInputAction:
-                              TextInputAction.done,
-
+                          textInputAction: TextInputAction.done,
                           onFieldSubmitted: (_) {
                             _login();
                           },
-
                           decoration: _inputDecoration(
                             hintText: 'Enter your password',
                             icon: Icons.lock_outline,
-
                             suffixIcon: IconButton(
                               tooltip: _hidePassword
                                   ? 'Show password'
                                   : 'Hide password',
-
                               icon: Icon(
                                 _hidePassword
                                     ? Icons.visibility_outlined
                                     : Icons.visibility_off_outlined,
-
                                 color: MemoraTheme.primary,
                               ),
-
                               onPressed: _busy
                                   ? null
                                   : () {
                                       setState(() {
-                                        _hidePassword =
-                                            !_hidePassword;
+                                        _hidePassword = !_hidePassword;
                                       });
                                     },
                             ),
                           ),
-
                           validator: (value) {
-                            if (value == null ||
-                                value.isEmpty) {
+                            if (value == null || value.isEmpty) {
                               return 'Enter your password.';
                             }
 
@@ -745,10 +598,10 @@ class _CaregiverLoginScreenState
 
                         const SizedBox(height: 16),
 
-                        const Text(
-                          'Local development account. '
-                          'Use emulator credentials only.',
-
+                        Text(
+                          LocalCareFirebase.useCloud
+                              ? 'Cloud development account. Use cloud credentials.'
+                              : 'Local development account. Use emulator credentials only.',
                           style: TextStyle(
                             color: MemoraTheme.textMuted,
                             fontSize: 12,
@@ -762,35 +615,24 @@ class _CaregiverLoginScreenState
 
                         if (_errorMessage != null) ...[
                           const SizedBox(height: 16),
-
                           Container(
-                            padding:
-                                const EdgeInsets.all(14),
-
+                            padding: const EdgeInsets.all(14),
                             decoration: BoxDecoration(
                               color: const Color(0xFFFFEEEE),
-
-                              borderRadius:
-                                  BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(12),
                             ),
-
                             child: Row(
-                              crossAxisAlignment:
-                                  CrossAxisAlignment.start,
-
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 const Icon(
                                   Icons.error_outline,
                                   color: Colors.red,
                                   size: 21,
                                 ),
-
                                 const SizedBox(width: 10),
-
                                 Expanded(
                                   child: Text(
                                     _errorMessage!,
-
                                     style: const TextStyle(
                                       color: Color(0xFFB42318),
                                       fontSize: 13,
@@ -811,63 +653,43 @@ class _CaregiverLoginScreenState
 
                         FilledButton(
                           onPressed: _busy ? null : _login,
-
                           style: FilledButton.styleFrom(
-                            backgroundColor:
-                                MemoraTheme.primary,
-
+                            backgroundColor: MemoraTheme.primary,
                             foregroundColor: Colors.white,
-
-                            minimumSize:
-                                const Size.fromHeight(58),
-
+                            minimumSize: const Size.fromHeight(58),
                             shape: RoundedRectangleBorder(
-                              borderRadius:
-                                  BorderRadius.circular(15),
+                              borderRadius: BorderRadius.circular(15),
                             ),
                           ),
-
                           child: _busy
                               ? const Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.center,
-
+                                  mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     SizedBox(
                                       width: 20,
                                       height: 20,
-
-                                      child:
-                                          CircularProgressIndicator(
+                                      child: CircularProgressIndicator(
                                         strokeWidth: 2.5,
                                         color: Colors.white,
                                       ),
                                     ),
-
                                     SizedBox(width: 12),
-
                                     Text('Signing in...'),
                                   ],
                                 )
                               : const Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.center,
-
+                                  mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Flexible(
                                       child: Text(
                                         'Login as caregiver',
-
                                         style: TextStyle(
                                           fontSize: 16,
-                                          fontWeight:
-                                              FontWeight.w700,
+                                          fontWeight: FontWeight.w700,
                                         ),
                                       ),
                                     ),
-
                                     SizedBox(width: 12),
-
                                     Icon(
                                       Icons.arrow_forward_rounded,
                                       size: 21,
@@ -885,26 +707,17 @@ class _CaregiverLoginScreenState
                         const SizedBox(height: 12),
 
                         TextButton.icon(
-                          onPressed: _busy
-                              ? null
-                              : _returnToPatientLogin,
-
+                          onPressed: _busy ? null : _returnToPatientLogin,
                           icon: const Icon(
                             Icons.arrow_back_rounded,
                             size: 18,
                           ),
-
                           label: const Text(
                             'Return to patient login',
                           ),
-
                           style: TextButton.styleFrom(
-                            foregroundColor:
-                                MemoraTheme.primary,
-
-                            minimumSize:
-                                const Size(0, 48),
-
+                            foregroundColor: MemoraTheme.primary,
+                            minimumSize: const Size(0, 48),
                             textStyle: const TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w600,
@@ -915,35 +728,25 @@ class _CaregiverLoginScreenState
                         const SizedBox(height: 20),
 
                         Container(
-                          padding:
-                              const EdgeInsets.all(17),
-
+                          padding: const EdgeInsets.all(17),
                           decoration: BoxDecoration(
                             color: MemoraTheme.softGreen,
-
-                            borderRadius:
-                                BorderRadius.circular(15),
+                            borderRadius: BorderRadius.circular(15),
                           ),
-
                           child: const Row(
-                            crossAxisAlignment:
-                                CrossAxisAlignment.start,
-
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Icon(
                                 Icons.favorite_border_rounded,
                                 color: MemoraTheme.primary,
                                 size: 24,
                               ),
-
                               SizedBox(width: 12),
-
                               Expanded(
                                 child: Text(
                                   'A little care can make '
                                   'a meaningful difference '
                                   'every day.',
-
                                   style: TextStyle(
                                     color: MemoraTheme.textMuted,
                                     fontSize: 13,
@@ -977,46 +780,35 @@ class _CaregiverLoginScreenState
   }) {
     return InputDecoration(
       hintText: hintText,
-
       hintStyle: const TextStyle(
         color: MemoraTheme.textMuted,
         fontSize: 15,
       ),
-
       prefixIcon: Icon(
         icon,
         color: MemoraTheme.primary,
       ),
-
       suffixIcon: suffixIcon,
-
       filled: true,
       fillColor: const Color(0xFFFBFCFA),
-
       contentPadding: const EdgeInsets.symmetric(
         horizontal: 18,
         vertical: 20,
       ),
-
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-
         borderSide: const BorderSide(
           color: MemoraTheme.border,
         ),
       ),
-
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-
         borderSide: const BorderSide(
           color: MemoraTheme.border,
         ),
       ),
-
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-
         borderSide: const BorderSide(
           color: MemoraTheme.primary,
           width: 2,
@@ -1046,32 +838,24 @@ class _CareFeature extends StatelessWidget {
         horizontal: 13,
         vertical: 11,
       ),
-
       decoration: BoxDecoration(
         color: const Color(0x18FFFFFF),
-
         border: Border.all(
           color: const Color(0x36FFFFFF),
         ),
-
         borderRadius: BorderRadius.circular(30),
       ),
-
       child: Row(
         mainAxisSize: MainAxisSize.min,
-
         children: [
           Icon(
             icon,
             color: MemoraTheme.gold,
             size: 17,
           ),
-
           const SizedBox(width: 8),
-
           Text(
             label,
-
             style: const TextStyle(
               color: Colors.white,
               fontSize: 12,
@@ -1121,9 +905,7 @@ class _CaregiverArtwork extends CustomPainter {
     canvas.drawCircle(
       center,
       unit * 0.25,
-
-      Paint()
-        ..color = const Color(0x226FE1BA),
+      Paint()..color = const Color(0x226FE1BA),
     );
 
     final heartSize = unit * 0.20;
@@ -1137,7 +919,6 @@ class _CaregiverArtwork extends CustomPainter {
 
     final heart = Path()
       ..moveTo(0, heartSize * 0.80)
-
       ..cubicTo(
         -heartSize * 1.6,
         -heartSize * 0.2,
@@ -1146,7 +927,6 @@ class _CaregiverArtwork extends CustomPainter {
         0,
         -heartSize * 0.5,
       )
-
       ..cubicTo(
         heartSize * 0.8,
         -heartSize * 1.3,
@@ -1155,19 +935,15 @@ class _CaregiverArtwork extends CustomPainter {
         0,
         heartSize * 0.80,
       )
-
       ..close();
 
     canvas.drawPath(
       heart,
-
-      Paint()
-        ..color = const Color(0x5594C5AC),
+      Paint()..color = const Color(0x5594C5AC),
     );
 
     canvas.drawPath(
       heart,
-
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2
@@ -1184,7 +960,6 @@ class _CaregiverArtwork extends CustomPainter {
 
     canvas.drawPath(
       pulse,
-
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3
@@ -1195,8 +970,7 @@ class _CaregiverArtwork extends CustomPainter {
 
     canvas.restore();
 
-    final dotPaint = Paint()
-      ..color = const Color(0x99F0DEAE);
+    final dotPaint = Paint()..color = const Color(0x99F0DEAE);
 
     for (final offset in [
       const Offset(-0.30, -0.20),
@@ -1215,5 +989,6 @@ class _CaregiverArtwork extends CustomPainter {
   @override
   bool shouldRepaint(
     covariant _CaregiverArtwork oldDelegate,
-  ) => false;
+  ) =>
+      false;
 }

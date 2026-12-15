@@ -1,0 +1,86 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAssignedCaregiver(patientId) {
+      return isSignedIn()
+        && exists(
+          /databases/$(database)/documents/caregivers/$(request.auth.uid)
+        )
+        && exists(
+          /databases/$(database)/documents/caregivers/$(request.auth.uid)/assignedPatients/$(patientId)
+        );
+    }
+
+    function isDevelopmentPatient(patientId) {
+      return get(
+        /databases/$(database)/documents/patients/$(patientId)
+      ).data.developmentOnly == true;
+    }
+
+    // Existing patient routine functionality.
+    match /users/{userId}/routineTasks/{taskId} {
+      allow read, write:
+        if request.auth != null
+        && request.auth.uid == userId;
+    }
+
+    // Caregiver profiles and assignments.
+    match /caregivers/{caregiverId} {
+
+      allow read:
+        if isSignedIn()
+        && request.auth.uid == caregiverId;
+
+      allow write: if false;
+
+      match /assignedPatients/{patientId} {
+
+        allow read:
+          if isSignedIn()
+          && request.auth.uid == caregiverId;
+
+        allow write: if false;
+      }
+    }
+
+    // Patient profiles.
+    match /patients/{patientId} {
+
+      allow get:
+        if isAssignedCaregiver(patientId)
+        && resource.data.developmentOnly == true;
+
+      allow list: if false;
+
+      allow create, update, delete: if false;
+
+      // UC-02 and UC-04 collections.
+      match /{collectionName}/{documentId} {
+
+        allow read, write:
+          if isAssignedCaregiver(patientId)
+
+          && collectionName in [
+            'caregivers',
+            'routines',
+            'handoverNotes',
+            'activityLogs',
+            'alerts'
+          ]
+
+          && isDevelopmentPatient(patientId);
+      }
+    }
+
+    // Deny all other access.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
