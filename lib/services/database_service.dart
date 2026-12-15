@@ -1,3 +1,4 @@
+
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -86,7 +87,9 @@ class DatabaseService {
     }
   }
 
-  // ---------------- FIREBASE USER ----------------
+  // ==========================================
+  // FIREBASE USER
+  // ==========================================
 
   // Call only after successful Firebase authentication.
   Future<User> getOrCreateFirebaseUser({
@@ -113,15 +116,21 @@ class DatabaseService {
         'firebaseUid': firebaseUid,
       });
 
+      // Include the Firebase UID in the returned
+      // patient profile for caregiver integration.
       return User.fromMap({
         'id': id,
         'username': username,
         'password': '',
+        'firebaseUid': firebaseUid,
       });
     });
   }
 
-  // ---------------- LEGACY USER AUTH ----------------
+  // ==========================================
+  // LEGACY USER AUTH
+  // ==========================================
+
   // Retained for compatibility with existing modules.
   // Do not use these methods for new Firebase accounts.
 
@@ -152,6 +161,7 @@ class DatabaseService {
         : null;
   }
 
+  // Retrieve existing local patient profiles.
   Future<List<User>> getAllUsers() async {
     final db = await database;
 
@@ -162,7 +172,9 @@ class DatabaseService {
         .toList();
   }
 
-  // ---------------- ITEM CRUD ----------------
+  // ==========================================
+  // ITEM CRUD
+  // ==========================================
 
   Future<int> insertItem(Item item) async {
     final db = await database;

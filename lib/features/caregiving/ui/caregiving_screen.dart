@@ -7,11 +7,13 @@ import 'caregiving_view_model.dart';
 class CaregivingScreen extends StatefulWidget {
   final CaregivingViewModel viewModel;
   final String patientName;
+  final int? sectionIndex;
 
   const CaregivingScreen({
     super.key,
     required this.viewModel,
     required this.patientName,
+    this.sectionIndex,
   });
 
   @override
@@ -21,7 +23,6 @@ class CaregivingScreen extends StatefulWidget {
 
 class _CaregivingScreenState
     extends State<CaregivingScreen> {
-
   int _selectedIndex = 0;
 
   CaregivingViewModel get vm => widget.viewModel;
@@ -44,12 +45,25 @@ class _CaregivingScreenState
     return TimeOfDay.fromDateTime(date).format(context);
   }
 
+  // ==========================================
+  // MAIN SCREEN
+  // ==========================================
+
   @override
   Widget build(BuildContext context) {
-    final titles = [
+    final selectedIndex =
+        widget.sectionIndex ?? _selectedIndex;
+
+    const titles = [
       'Care Circle',
       'Daily Routines',
       'Shift Handover',
+    ];
+
+    const buttonLabels = [
+      'Add caregiver',
+      'Add routine',
+      'Add handover note',
     ];
 
     return AnimatedBuilder(
@@ -63,57 +77,65 @@ class _CaregivingScreenState
 
         return Scaffold(
           appBar: AppBar(
-            title: Text(titles[_selectedIndex]),
-            backgroundColor: Colors.deepPurple,
-            foregroundColor: Colors.white,
+            title: Text(titles[selectedIndex]),
+            automaticallyImplyLeading:
+                widget.sectionIndex == null,
           ),
 
-          body: pages[_selectedIndex],
+          body: pages[selectedIndex],
 
-          floatingActionButton: FloatingActionButton(
+          floatingActionButton:
+              FloatingActionButton.extended(
             onPressed: () {
-              if (_selectedIndex == 0) {
+              if (selectedIndex == 0) {
                 _showCaregiverDialog();
-              } else if (_selectedIndex == 1) {
+              } else if (selectedIndex == 1) {
                 _showRoutineDialog();
               } else {
                 _showNoteDialog();
               }
             },
-            child: const Icon(Icons.add),
+            icon: const Icon(Icons.add),
+            label: Text(buttonLabels[selectedIndex]),
           ),
 
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _selectedIndex,
-            onDestinationSelected: (index) {
-              setState(() {
-                _selectedIndex = index;
-              });
-            },
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.people_outline),
-                label: 'Care Circle',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.calendar_today),
-                label: 'Routines',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.notes),
-                label: 'Handover',
-              ),
-            ],
-          ),
+          bottomNavigationBar:
+              widget.sectionIndex != null
+                  ? null
+                  : NavigationBar(
+                      selectedIndex: _selectedIndex,
+                      onDestinationSelected: (index) {
+                        setState(() {
+                          _selectedIndex = index;
+                        });
+                      },
+                      destinations: const [
+                        NavigationDestination(
+                          icon: Icon(Icons.people_outline),
+                          label: 'Care Circle',
+                        ),
+                        NavigationDestination(
+                          icon: Icon(Icons.calendar_today),
+                          label: 'Routines',
+                        ),
+                        NavigationDestination(
+                          icon: Icon(Icons.notes),
+                          label: 'Handover',
+                        ),
+                      ],
+                    ),
         );
       },
     );
   }
 
-  // Care Circle page
+  // ==========================================
+  // CARE CIRCLE PAGE
+  // ==========================================
+
   Widget _buildCareCircle() {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         Card(
           child: ListTile(
@@ -158,10 +180,13 @@ class _CaregivingScreenState
     );
   }
 
-  // Daily Routines page
+  // ==========================================
+  // DAILY ROUTINES PAGE
+  // ==========================================
+
   Widget _buildRoutines() {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         Card(
           child: Padding(
@@ -208,6 +233,7 @@ class _CaregivingScreenState
               children: [
                 CheckboxListTile(
                   value: routine.completed,
+
                   onChanged: (value) {
                     _perform(
                       () => vm.toggleRoutine(
@@ -216,6 +242,7 @@ class _CaregivingScreenState
                       ),
                     );
                   },
+
                   title: Text(
                     routine.title,
                     style: TextStyle(
@@ -224,6 +251,7 @@ class _CaregivingScreenState
                           : null,
                     ),
                   ),
+
                   subtitle: Text(
                     '${_formatTime(routine.scheduledAt)}'
                     ' • ${vm.caregiverName(routine.caregiverId)}'
@@ -241,6 +269,7 @@ class _CaregivingScreenState
                       onPressed: () =>
                           _showRoutineDialog(routine),
                     ),
+
                     IconButton(
                       tooltip: 'Delete routine',
                       icon: const Icon(
@@ -259,10 +288,13 @@ class _CaregivingScreenState
     );
   }
 
-  // Shift Handover page
+  // ==========================================
+  // SHIFT HANDOVER PAGE
+  // ==========================================
+
   Widget _buildHandover() {
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
       children: [
         if (vm.notes.isEmpty)
           const Text('No handover notes yet.'),
@@ -271,13 +303,16 @@ class _CaregivingScreenState
           (note) => Card(
             child: ListTile(
               leading: const Icon(Icons.notes),
+
               title: Text(
                 vm.caregiverName(note.caregiverId),
               ),
+
               subtitle: Text(
                 '${note.message}\n\n'
                 '${note.createdAt.toLocal().toString().substring(0, 16)}',
               ),
+
               isThreeLine: true,
             ),
           ),
@@ -286,7 +321,10 @@ class _CaregivingScreenState
     );
   }
 
-  // Add caregiver form
+  // ==========================================
+  // ADD CAREGIVER FORM
+  // ==========================================
+
   Future<void> _showCaregiverDialog() async {
     final name = TextEditingController();
     final role = TextEditingController();
@@ -296,29 +334,37 @@ class _CaregivingScreenState
       builder: (dialogContext) {
         return AlertDialog(
           title: const Text('Add Caregiver'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: name,
-                decoration: const InputDecoration(
-                  labelText: 'Caregiver name',
+
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: name,
+                  decoration: const InputDecoration(
+                    labelText: 'Caregiver name',
+                  ),
                 ),
-              ),
-              TextField(
-                controller: role,
-                decoration: const InputDecoration(
-                  labelText: 'Caregiver role',
+
+                const SizedBox(height: 16),
+
+                TextField(
+                  controller: role,
+                  decoration: const InputDecoration(
+                    labelText: 'Caregiver role',
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
+
           actions: [
             TextButton(
               onPressed: () =>
                   Navigator.pop(dialogContext, false),
               child: const Text('Cancel'),
             ),
+
             ElevatedButton(
               onPressed: () =>
                   Navigator.pop(dialogContext, true),
@@ -345,7 +391,10 @@ class _CaregivingScreenState
     }
   }
 
-  // Create or edit routine form
+  // ==========================================
+  // CREATE OR EDIT ROUTINE FORM
+  // ==========================================
+
   Future<void> _showRoutineDialog([
     Routine? existing,
   ]) async {
@@ -386,6 +435,7 @@ class _CaregivingScreenState
                     ? 'Create Routine'
                     : 'Edit Routine',
               ),
+
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -397,6 +447,8 @@ class _CaregivingScreenState
                       ),
                     ),
 
+                    const SizedBox(height: 16),
+
                     TextField(
                       controller: description,
                       decoration: const InputDecoration(
@@ -407,17 +459,20 @@ class _CaregivingScreenState
                     const SizedBox(height: 16),
 
                     DropdownButtonFormField<String>(
-                      value: caregiverId,
+                     initialValue: caregiverId, 
                       isExpanded: true,
+
                       decoration: const InputDecoration(
                         labelText: 'Assign caregiver',
                       ),
+
                       items: vm.caregivers.map((c) {
                         return DropdownMenuItem(
                           value: c.id,
                           child: Text(c.name),
                         );
                       }).toList(),
+
                       onChanged: (value) {
                         if (value != null) {
                           updateDialog(() {
@@ -431,11 +486,15 @@ class _CaregivingScreenState
 
                     ListTile(
                       contentPadding: EdgeInsets.zero,
+
                       leading: const Icon(
                         Icons.access_time,
                       ),
+
                       title: Text(time.format(context)),
+
                       trailing: const Icon(Icons.edit),
+
                       onTap: () async {
                         final selected =
                             await showTimePicker(
@@ -454,6 +513,7 @@ class _CaregivingScreenState
                   ],
                 ),
               ),
+
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(
@@ -462,6 +522,7 @@ class _CaregivingScreenState
                   ),
                   child: const Text('Cancel'),
                 ),
+
                 ElevatedButton(
                   onPressed: () => Navigator.pop(
                     dialogContext,
@@ -506,22 +567,28 @@ class _CaregivingScreenState
     }
   }
 
-  // Delete confirmation
+  // ==========================================
+  // DELETE ROUTINE CONFIRMATION
+  // ==========================================
+
   Future<void> _confirmDelete(Routine routine) async {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
           title: const Text('Delete Routine?'),
+
           content: Text(
             'Remove "${routine.title}"?',
           ),
+
           actions: [
             TextButton(
               onPressed: () =>
                   Navigator.pop(dialogContext, false),
               child: const Text('Cancel'),
             ),
+
             ElevatedButton(
               onPressed: () =>
                   Navigator.pop(dialogContext, true),
@@ -539,7 +606,10 @@ class _CaregivingScreenState
     }
   }
 
-  // Add shift handover note
+  // ==========================================
+  // ADD SHIFT HANDOVER NOTE
+  // ==========================================
+
   Future<void> _showNoteDialog() async {
     if (vm.caregivers.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -551,6 +621,7 @@ class _CaregivingScreenState
     }
 
     final message = TextEditingController();
+
     String caregiverId = vm.caregivers.first.id;
 
     final accepted = await showDialog<bool>(
@@ -560,6 +631,7 @@ class _CaregivingScreenState
           builder: (context, updateDialog) {
             return AlertDialog(
               title: const Text('Add Handover Note'),
+
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -567,15 +639,18 @@ class _CaregivingScreenState
                     DropdownButtonFormField<String>(
                       value: caregiverId,
                       isExpanded: true,
+
                       decoration: const InputDecoration(
                         labelText: 'Caregiver',
                       ),
+
                       items: vm.caregivers.map((c) {
                         return DropdownMenuItem(
                           value: c.id,
                           child: Text(c.name),
                         );
                       }).toList(),
+
                       onChanged: (value) {
                         if (value != null) {
                           updateDialog(() {
@@ -584,6 +659,8 @@ class _CaregivingScreenState
                         }
                       },
                     ),
+
+                    const SizedBox(height: 16),
 
                     TextField(
                       controller: message,
@@ -595,6 +672,7 @@ class _CaregivingScreenState
                   ],
                 ),
               ),
+
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(
@@ -603,6 +681,7 @@ class _CaregivingScreenState
                   ),
                   child: const Text('Cancel'),
                 ),
+
                 ElevatedButton(
                   onPressed: () => Navigator.pop(
                     dialogContext,

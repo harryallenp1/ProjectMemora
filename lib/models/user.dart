@@ -1,15 +1,23 @@
+
 class User {
   final int? id;
   final String username;
   final String password;
+  final String? firebaseUid;
 
-  User({this.id, required this.username, required this.password});
+  User({
+    this.id,
+    required this.username,
+    required this.password,
+    this.firebaseUid,
+  });
 
   Map<String, dynamic> toMap() {
     return {
       'id': id,
       'username': username,
       'password': password,
+      'firebaseUid': firebaseUid,
     };
   }
 
@@ -18,6 +26,7 @@ class User {
       id: map['id'],
       username: map['username'],
       password: map['password'],
+      firebaseUid: map['firebaseUid'],
     );
   }
 }

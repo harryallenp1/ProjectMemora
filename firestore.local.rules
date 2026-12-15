@@ -1,0 +1,23 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isTestPatient(patientId) {
+      return patientId in [
+        'patient_demo_001',
+        'RfviSYHbG3bZumlN5p03zTlIt9T2'
+      ];
+    }
+
+    match /patients/{patientId}/{document=**} {
+      allow read, write: if request.auth != null
+                         && isTestPatient(patientId);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
