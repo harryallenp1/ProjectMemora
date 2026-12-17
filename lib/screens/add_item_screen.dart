@@ -1,4 +1,4 @@
-
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
@@ -209,10 +209,13 @@ class _AddItemScreenState extends State<AddItemScreen> {
         dateAdded:
             DateTime.now().toIso8601String(),
 
-        // Web image persistence requires
-        // separate storage implementation.
-        imagePath:
-            kIsWeb ? null : _selectedImage?.path,
+        // Persist the uploaded photo in SQLite on web.
+        // Native platforms keep the existing file-path behavior.
+        imagePath: kIsWeb
+            ? (_imageBytes == null
+                ? null
+                : 'data:application/octet-stream;base64,${base64Encode(_imageBytes!)}')
+            : _selectedImage?.path,
       );
 
       await db.insertItem(newItem);

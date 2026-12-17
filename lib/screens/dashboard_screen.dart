@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -39,6 +40,7 @@ class _DashboardScreenState
 
   bool _isLoading = true;
   bool _loggingOut = false;
+  bool _showBelongings = false;
 
   String? _errorMessage;
 
@@ -179,7 +181,6 @@ class _DashboardScreenState
   }
 
   final _voiceKey = GlobalKey();
-  final _itemsKey = GlobalKey();
   final _scroll = ScrollController();
 
   @override
@@ -188,20 +189,100 @@ class _DashboardScreenState
     super.dispose();
   }
 
+  // Show a dedicated belongings view instead of scrolling the overview.
+  void _openBelongings() {
+    setState(() => _showBelongings = true);
+    _goToTopAfterLayout();
+  }
+
+  void _goToTopAfterLayout() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients) {
+        _scroll.jumpTo(0);
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   void _goTo(GlobalKey key) {
-    final target = key.currentContext;
-    if (target != null) {
-      Scrollable.ensureVisible(target,
-        duration: const Duration(milliseconds: 350),
-        curve: Curves.easeInOut);
+    if (_showBelongings) {
+      setState(() => _showBelongings = false);
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = key.currentContext;
+      if (target != null) {
+        Scrollable.ensureVisible(
+          target,
+          duration: const Duration(milliseconds: 350),
+          curve: Curves.easeInOut,
+        );
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _goHome() {
-    if (_scroll.hasClients) {
-      _scroll.animateTo(0, duration: const Duration(milliseconds: 350),
-        curve: Curves.easeInOut);
+    if (_showBelongings) {
+      setState(() => _showBelongings = false);
     }
+    _goToTopAfterLayout();
+  }
+
+  void _openItemDetails(Item item) {
+    final String? savedDescription = item.description;
+    final description = savedDescription?.trim() ?? '';
+    final String? savedDate = item.dateAdded;
+    final dateText = savedDate ?? '';
+    final date = DateTime.tryParse(dateText);
+    final dateLabel = date == null
+        ? (dateText.isEmpty ? 'Not recorded' : dateText)
+        : MaterialLocalizations.of(context).formatFullDate(date.toLocal());
+
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(item.name),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (item.imagePath != null && item.imagePath!.isNotEmpty) ...[
+                  _buildItemImage(item.imagePath,
+                    width: double.infinity, height: 240, fit: BoxFit.contain),
+                  const SizedBox(height: 20),
+                ],
+                const Text('Last recorded location',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                Text(
+                  item.location ?? 'Location not recorded',
+                  style: const TextStyle(fontSize: 18),
+                ),
+                const SizedBox(height: 20),
+                const Text('Description',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                Text(description.isEmpty ? 'No description saved.' : description),
+                const SizedBox(height: 20),
+                const Text('Date added', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                Text(dateLabel),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _confirmDelete(Item item) async {
@@ -221,18 +302,37 @@ class _DashboardScreenState
     if (mounted && confirmed == true) await _deleteItem(id);
   }
 
-  Widget _buildItemImage(String? path) {
+  Widget _buildItemImage(
+    String? path, {
+    double width = 64,
+    double height = 64,
+    BoxFit fit = BoxFit.cover,
+  }) {
     final placeholder = Container(
-      width: 64, height: 64,
+      width: width, height: height,
       decoration: BoxDecoration(color: MemoraTheme.softGreen,
         borderRadius: BorderRadius.circular(12)),
       child: const Icon(Icons.photo_outlined, color: MemoraTheme.primary),
     );
-    if (kIsWeb || path == null || path.isEmpty) return placeholder;
+    if (path == null || path.isEmpty) return placeholder;
+
+    Widget? photo;
+    if (path.startsWith('data:') && path.contains(';base64,')) {
+      try {
+        final bytes = base64Decode(path.substring(path.indexOf(',') + 1));
+        photo = Image.memory(bytes, width: width, height: height, fit: fit,
+          errorBuilder: (_, __, ___) => placeholder);
+      } catch (_) {
+        return placeholder;
+      }
+    } else if (!kIsWeb) {
+      photo = Image.file(File(path), width: width, height: height, fit: fit,
+        errorBuilder: (_, __, ___) => placeholder);
+    }
+    if (photo == null) return placeholder;
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
-      child: Image.file(File(path), width: 64, height: 64, fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => placeholder),
+      child: photo,
     );
   }
 
@@ -272,17 +372,20 @@ class _DashboardScreenState
     width: 238,
     decoration: const BoxDecoration(color: MemoraTheme.surface,
       border: Border(right: BorderSide(color: MemoraTheme.border))),
-    child: ListView(padding: const EdgeInsets.all(16), children: [
+    child: Material(
+      color: MemoraTheme.surface,
+      child: ListView(padding: const EdgeInsets.all(16), children: [
       const Padding(padding: EdgeInsets.all(12), child: Text('WORKSPACE',
         style: TextStyle(color: MemoraTheme.textMuted, fontWeight: FontWeight.bold, letterSpacing: 1.5))),
-      ListTile(leading: const Icon(Icons.dashboard_outlined), title: const Text('Overview'), onTap: _goHome),
-      ListTile(leading: const Icon(Icons.inventory_2_outlined), title: const Text('My belongings'), onTap: () => _goTo(_itemsKey)),
+      ListTile(leading: const Icon(Icons.dashboard_outlined), title: const Text('Overview'), selected: !_showBelongings, onTap: _goHome),
+      ListTile(leading: const Icon(Icons.inventory_2_outlined), title: const Text('My belongings'), selected: _showBelongings, onTap: _openBelongings),
       ListTile(leading: const Icon(Icons.photo_library_outlined), title: const Text('My memories'), onTap: _openMemoryGallery),
       ListTile(leading: const Icon(Icons.auto_awesome), title: const Text('Gemini AI'), onTap: _openAddItem),
       ListTile(leading: const Icon(Icons.mic_none), title: const Text('Voice assistant'), onTap: () => _goTo(_voiceKey)),
       const Divider(),
       ListTile(leading: const Icon(Icons.logout), title: const Text('Sign out'), onTap: _loggingOut ? null : _logout),
-    ]),
+      ]),
+    ),
   );
 
   Widget _welcome() => Container(
@@ -323,15 +426,31 @@ class _DashboardScreenState
     ]));
     return Column(children: _items.map((item) => Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: _panel(Row(children: [
-        _buildItemImage(item.imagePath), const SizedBox(width: 16),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(item.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6), Text('At: ${item.location}'),
-        ])),
-        IconButton(tooltip: 'Delete item', onPressed: item.id == null ? null : () => _confirmDelete(item),
-          icon: const Icon(Icons.delete_outline, color: Colors.red)),
-      ])),
+      child: Material(
+        color: MemoraTheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: const BorderSide(color: MemoraTheme.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Row(children: [
+          Expanded(
+            child: ListTile(
+              contentPadding: const EdgeInsets.all(16),
+              leading: _buildItemImage(item.imagePath),
+              title: Text(item.name,
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              subtitle: Text('At: ${item.location ?? 'Not recorded'}'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _openItemDetails(item),
+            ),
+          ),
+          IconButton(tooltip: 'Delete item',
+            onPressed: item.id == null ? null : () => _confirmDelete(item),
+            icon: const Icon(Icons.delete_outline, color: Colors.red)),
+          const SizedBox(width: 12),
+        ]),
+      ),
     )).toList());
   }
 
@@ -357,7 +476,34 @@ class _DashboardScreenState
         Expanded(child: SingleChildScrollView(controller: _scroll,
           padding: EdgeInsets.all(bounds.maxWidth < 600 ? 16 : 28),
           child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1200),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: _showBelongings ? [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: _goHome,
+                  icon: const Icon(Icons.arrow_back),
+                  label: const Text('Back to overview'),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text('My belongings',
+                style: TextStyle(fontSize: 34, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              Text(_isLoading ? 'Loading belongings...' : _errorMessage != null
+                  ? 'Unable to load belongings' : '${_items.length} saved belongings'),
+              const SizedBox(height: 20),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.icon(
+                  onPressed: _openAddItem,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add an item'),
+                ),
+              ),
+              const SizedBox(height: 24),
+              _belongings(),
+            ] : [
               _welcome(), const SizedBox(height: 28),
               const Text('Quick actions', style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold)),
               const SizedBox(height: 16),
@@ -368,7 +514,7 @@ class _DashboardScreenState
                   SizedBox(width: width, child: _action(Icons.auto_awesome, 'Gemini AI', 'Understand your photos.', _openAddItem)),
                   SizedBox(width: width, child: _action(Icons.photo_library_outlined, 'My memories', 'Revisit meaningful moments.', _openMemoryGallery)),
                   SizedBox(width: width, child: _action(Icons.add_circle_outline, 'Add an item', 'Remember where things are.', _openAddItem)),
-                  SizedBox(width: width, child: _action(Icons.inventory_2_outlined, 'My belongings', _isLoading ? 'Loading items...' : _errorMessage != null ? 'Check your items' : '${_items.length} saved items', () => _goTo(_itemsKey))),
+                  SizedBox(width: width, child: _action(Icons.inventory_2_outlined, 'My belongings', _isLoading ? 'Loading items...' : _errorMessage != null ? 'Check your items' : '${_items.length} saved items', _openBelongings)),
                 ]);
               }),
               const SizedBox(height: 24),
@@ -378,7 +524,7 @@ class _DashboardScreenState
                 const SizedBox(height: 16), Center(child: VoiceCommandWidget(user: widget.user)),
               ]), key: _voiceKey),
               const SizedBox(height: 28),
-              Container(key: _itemsKey, child: const Text('Your saved belongings', style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold))),
+              const Text('Your saved belongings', style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold)),
               const SizedBox(height: 16), _belongings(),
               const SizedBox(height: 24),
               const Text('Memora • Recall. Organize. Thrive.', textAlign: TextAlign.center,
