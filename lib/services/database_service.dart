@@ -4,6 +4,29 @@ import 'package:sqflite/sqflite.dart';
 import '../models/user.dart';
 import '../models/item.dart';
 
+class VoiceRecord {
+  final int id;
+  final int userId;
+  final String transcript;
+  final DateTime createdAt;
+
+  const VoiceRecord({
+    required this.id,
+    required this.userId,
+    required this.transcript,
+    required this.createdAt,
+  });
+
+  factory VoiceRecord.fromMap(Map<String, Object?> map) {
+    return VoiceRecord(
+      id: map['id'] as int,
+      userId: map['userId'] as int,
+      transcript: map['transcript'] as String,
+      createdAt: DateTime.parse(map['createdAt'] as String),
+    );
+  }
+}
+
 class DatabaseService {
   static final DatabaseService _instance =
       DatabaseService._internal();
@@ -13,13 +36,21 @@ class DatabaseService {
   DatabaseService._internal();
 
   Database? _db;
+  Future<Database>? _opening;
 
   Future<Database> get database async {
     if (_db != null) return _db!;
 
-    _db = await _initDB();
+    final opening = _opening ??= _initDB();
 
-    return _db!;
+    try {
+      _db = await opening;
+      return _db!;
+    } finally {
+      if (identical(_opening, opening)) {
+        _opening = null;
+      }
+    }
   }
 
   Future<Database> _initDB() async {
@@ -28,7 +59,7 @@ class DatabaseService {
 
     return await openDatabase(
       path,
-      version: 2,
+      version: 3,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -60,6 +91,8 @@ class DatabaseService {
         dateAdded TEXT
       )
     ''');
+
+    await _createVoiceRecordsTable(db);
   }
 
   Future<void> _createFirebaseUidIndex(
@@ -71,7 +104,25 @@ class DatabaseService {
     ''');
   }
 
-  // Upgrade the old database without deleting records.
+  Future<void> _createVoiceRecordsTable(
+    Database db,
+  ) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS voice_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        userId INTEGER NOT NULL,
+        transcript TEXT NOT NULL,
+        createdAt TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS voice_records_user_id
+      ON voice_records (userId, id)
+    ''');
+  }
+
+  // Upgrade without deleting existing records.
   Future<void> _onUpgrade(
     Database db,
     int oldVersion,
@@ -84,11 +135,14 @@ class DatabaseService {
 
       await _createFirebaseUidIndex(db);
     }
+
+    if (oldVersion < 3) {
+      await _createVoiceRecordsTable(db);
+    }
   }
 
-  // ---------------- FIREBASE USER ----------------
+  // FIREBASE AUTHENTICATION
 
-  // Call only after successful Firebase authentication.
   Future<User> getOrCreateFirebaseUser({
     required String firebaseUid,
     required String username,
@@ -121,17 +175,11 @@ class DatabaseService {
     });
   }
 
-  // ---------------- LEGACY USER AUTH ----------------
-  // Retained for compatibility with existing modules.
-  // Do not use these methods for new Firebase accounts.
+  // LEGACY USER AUTHENTICATION
 
   Future<int> registerUser(User user) async {
     final db = await database;
-
-    return await db.insert(
-      'users',
-      user.toMap(),
-    );
+    return db.insert('users', user.toMap());
   }
 
   Future<User?> loginUser(
@@ -154,35 +202,24 @@ class DatabaseService {
 
   Future<List<User>> getAllUsers() async {
     final db = await database;
-
     final result = await db.query('users');
 
-    return result
-        .map((map) => User.fromMap(map))
-        .toList();
+    return result.map(User.fromMap).toList();
   }
 
-  // ---------------- ITEM CRUD ----------------
+  // BELONGINGS CRUD
 
   Future<int> insertItem(Item item) async {
     final db = await database;
 
-    return await db.insert(
-      'items',
-      item.toMap(),
-    );
+    return db.insert('items', item.toMap());
   }
 
   Future<List<Item>> getAllItems() async {
     final db = await database;
+    final maps = await db.query('items');
 
-    final List<Map<String, dynamic>> maps =
-        await db.query('items');
-
-    return List.generate(
-      maps.length,
-      (i) => Item.fromMap(maps[i]),
-    );
+    return maps.map(Item.fromMap).toList();
   }
 
   Future<List<Item>> getItemsByUserId(
@@ -196,15 +233,13 @@ class DatabaseService {
       whereArgs: [userId],
     );
 
-    return result
-        .map((map) => Item.fromMap(map))
-        .toList();
+    return result.map(Item.fromMap).toList();
   }
 
   Future<int> deleteItem(int id) async {
     final db = await database;
 
-    return await db.delete(
+    return db.delete(
       'items',
       where: 'id = ?',
       whereArgs: [id],
@@ -214,11 +249,64 @@ class DatabaseService {
   Future<int> updateItem(Item item) async {
     final db = await database;
 
-    return await db.update(
+    return db.update(
       'items',
       item.toMap(),
       where: 'id = ?',
       whereArgs: [item.id],
+    );
+  }
+
+  // VOICE RECORDS
+
+  Future<int> insertVoiceRecord({
+    required int userId,
+    required String transcript,
+  }) async {
+    final text = transcript.trim();
+
+    if (text.isEmpty) {
+      throw ArgumentError(
+        'A voice record cannot be empty.',
+      );
+    }
+
+    final db = await database;
+
+    return db.insert('voice_records', {
+      'userId': userId,
+      'transcript': text,
+      'createdAt': DateTime.now()
+          .toUtc()
+          .toIso8601String(),
+    });
+  }
+
+  Future<List<VoiceRecord>> getVoiceRecordsByUserId(
+    int userId,
+  ) async {
+    final db = await database;
+
+    final rows = await db.query(
+      'voice_records',
+      where: 'userId = ?',
+      whereArgs: [userId],
+      orderBy: 'id DESC',
+    );
+
+    return rows.map(VoiceRecord.fromMap).toList();
+  }
+
+  Future<int> deleteVoiceRecord({
+    required int userId,
+    required int recordId,
+  }) async {
+    final db = await database;
+
+    return db.delete(
+      'voice_records',
+      where: 'id = ? AND userId = ?',
+      whereArgs: [recordId, userId],
     );
   }
 }
