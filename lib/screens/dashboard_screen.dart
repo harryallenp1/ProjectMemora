@@ -820,18 +820,6 @@ class _DashboardScreenState
               height: 1.5,
             ),
           ),
-
-          const SizedBox(height: 22),
-
-          FilledButton.icon(
-            onPressed: _openAddItem,
-            icon: const Icon(Icons.add),
-            label: const Text('Add an item'),
-            style: FilledButton.styleFrom(
-              backgroundColor: MemoraTheme.gold,
-              foregroundColor: MemoraTheme.forest,
-            ),
-          ),
         ],
       ),
     );
