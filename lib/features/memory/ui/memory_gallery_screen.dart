@@ -1,4 +1,3 @@
-
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -10,6 +9,7 @@ import '../memory_module.dart';
 import 'memory_view_model.dart';
 
 import '../../../theme/memora_theme.dart';
+import '../../../services/memora_mood_service.dart';
 
 class MemoryGalleryScreen extends StatefulWidget {
   final String patientId;
@@ -31,8 +31,15 @@ class _MemoryGalleryScreenState
 
   late final MemoryViewModel viewModel;
 
+  final MemoraMoodService _moodService = MemoraMoodService();
+
   String? _selectedMood;
+  MoodSupportResult? _moodSupport;
+  Memory? _comfortMemory;
   bool _moodBusy = false;
+  bool _supportBusy = false;
+  bool _comfortBusy = false;
+  bool _moodSaveFailed = false;
 
   static const _moods = <String, IconData>{
     'Happy': Icons.sentiment_very_satisfied,
@@ -78,7 +85,7 @@ class _MemoryGalleryScreenState
     final offer =
         await viewModel.checkProactiveComfort(patientId);
 
-    if (!mounted || offer == null) return;
+    if (!mounted || offer == null || _selectedMood != null) return;
 
     final accepted = await showDialog<bool>(
       context: context,
@@ -172,59 +179,106 @@ class _MemoryGalleryScreenState
   // ==========================================
 
   Future<void> onMoodSelected(String mood) async {
-    if (_moodBusy) return;
+    if (_moodBusy || _supportBusy || _comfortBusy) return;
 
+    final fallback = _moodService.localSupport(mood);
+
+    // Show a useful, mood-specific response immediately.
+    // Gemini and the existing mood logger run independently.
     setState(() {
+      _selectedMood = mood;
+      _moodSupport = fallback;
+      _comfortMemory = null;
+      _moodSaveFailed = false;
       _moodBusy = true;
+      _supportBusy = true;
     });
 
+    await Future.wait<void>([
+      _recordSelectedMood(mood),
+      _requestMoodSupport(mood, fallback),
+    ]);
+  }
+
+  Future<void> _requestMoodSupport(
+    String mood,
+    MoodSupportResult fallback,
+  ) async {
+    var result = fallback;
     try {
+      result = await _moodService.generateSupport(
+        mood: mood,
+        fallback: fallback,
+      );
+    } catch (error) {
+      debugPrint('Mood support failed (${error.runtimeType}).');
+    } finally {
+      if (mounted && _selectedMood == mood) {
+        setState(() {
+          _moodSupport = result;
+          _supportBusy = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _recordSelectedMood(String mood) async {
+    try {
+      // Keep UC-03's existing mood recording and comfort recommendation.
       final comfort = await viewModel.recordMood(
         widget.patientId,
         mood,
       );
 
-      if (!mounted) return;
+      if (!mounted || _selectedMood != mood) return;
 
       setState(() {
-        _selectedMood = mood;
+        _comfortMemory = comfort;
       });
+    } catch (error) {
+      debugPrint('Mood recording failed (${error.runtimeType}).');
 
-      if (comfort != null) {
-        await _showMemory(
-          comfort,
-          heading: 'Here is a happy memory',
-        );
+      if (!mounted || _selectedMood != mood) return;
 
-        await _askHowYouFeel(
-          comfort,
-          moodBefore: mood,
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Thank you for telling me you feel $mood.',
-            ),
-          ),
-        );
+      setState(() {
+        _moodSaveFailed = true;
+      });
+    } finally {
+      if (mounted && _selectedMood == mood) {
+        setState(() {
+          _moodBusy = false;
+        });
       }
-    } catch (e) {
-      debugPrint('Mood recording error: $e');
+    }
+  }
 
-      if (!mounted) return;
+  // Let the patient choose whether to view a recommended memory.
+  // This avoids opening an unexpected dialog over the support card.
+  Future<void> _openComfortMemory() async {
+    final memory = _comfortMemory;
+    final mood = _selectedMood;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Unable to record your mood. Please try again.',
-          ),
-        ),
+    if (memory == null || mood == null || _comfortBusy) return;
+
+    setState(() {
+      _comfortBusy = true;
+    });
+
+    try {
+      await _showMemory(
+        memory,
+        heading: 'Here is a familiar memory',
       );
+
+      if (mounted) {
+        await _askHowYouFeel(memory, moodBefore: mood);
+      }
+    } catch (error) {
+      debugPrint('Memory feedback failed (${error.runtimeType}).');
     } finally {
       if (mounted) {
         setState(() {
-          _moodBusy = false;
+          _comfortBusy = false;
         });
       }
     }
@@ -784,7 +838,8 @@ class _MemoryGalleryScreenState
           const SizedBox(height: 10),
 
           const Text(
-            'Take a moment to share how you feel.',
+            'Choose a feeling for a supportive message. Only your selected '
+            'feeling is included in the Gemini prompt.',
 
             style: TextStyle(
               color: MemoraTheme.textMuted,
@@ -828,51 +883,207 @@ class _MemoryGalleryScreenState
             },
           ),
 
-          if (_moodBusy) ...[
-            const SizedBox(height: 20),
-
-            const LinearProgressIndicator(
-              color: MemoraTheme.primary,
-            ),
+          if (_selectedMood != null && _moodSupport != null) ...[
+            const SizedBox(height: 24),
+            _buildMoodSupportCard(),
           ],
+        ],
+      ),
+    );
+  }
 
-          if (_selectedMood != null) ...[
-            const SizedBox(height: 20),
+  // ==========================================
+  // GEMINI EMOTIONAL SUPPORT CARD
+  // ==========================================
 
+  Widget _buildMoodSupportCard() {
+    final support = _moodSupport!;
+    final mood = _selectedMood!;
+
+    final needsExtraSupport =
+        mood == 'Sad' || mood == 'Anxious' || mood == 'Confused';
+
+    final background = mood == 'Happy'
+        ? const Color(0xFFFFF6DD)
+        : MemoraTheme.softGreen;
+
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(22),
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: MemoraTheme.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: MemoraTheme.primary,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(
+                    _moods[mood] ?? Icons.favorite_border_rounded,
+                    color: Colors.white,
+                    size: 28,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Feeling $mood',
+                        style: const TextStyle(
+                          color: MemoraTheme.textMuted,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        support.title,
+                        style: const TextStyle(
+                          color: MemoraTheme.textDark,
+                          fontSize: 23,
+                          fontWeight: FontWeight.w800,
+                          height: 1.25,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Text(
+              support.message,
+              style: const TextStyle(
+                color: MemoraTheme.textDark,
+                fontSize: 20,
+                height: 1.55,
+              ),
+            ),
+            const SizedBox(height: 18),
             Container(
+              width: double.infinity,
               padding: const EdgeInsets.all(16),
-
               decoration: BoxDecoration(
-                color: MemoraTheme.softGreen,
-
+                color: MemoraTheme.surface,
                 borderRadius: BorderRadius.circular(14),
               ),
-
-              child: const Row(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    Icons.favorite_border_rounded,
+                  const Icon(
+                    Icons.format_quote_rounded,
                     color: MemoraTheme.primary,
+                    size: 28,
                   ),
-
-                  SizedBox(width: 12),
-
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Thank you for sharing how you feel.',
-
-                      style: TextStyle(
+                      support.quote,
+                      style: const TextStyle(
                         color: MemoraTheme.textDark,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 18,
+                        fontStyle: FontStyle.italic,
+                        height: 1.5,
                       ),
                     ),
                   ),
                 ],
               ),
             ),
+            const SizedBox(height: 16),
+            if (_supportBusy) ...[
+              const LinearProgressIndicator(
+                color: MemoraTheme.primary,
+              ),
+              const SizedBox(height: 10),
+            ],
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  support.isAiGenerated
+                      ? Icons.auto_awesome_rounded
+                      : Icons.favorite_border_rounded,
+                  color: MemoraTheme.primary,
+                  size: 19,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _supportBusy
+                        ? 'Gemini is preparing a message. '
+                          'You can read this saved message now.'
+                        : support.isAiGenerated
+                            ? 'Message generated by Gemini AI'
+                            : 'AI unavailable — showing a saved Memora message.',
+                    style: const TextStyle(
+                      color: MemoraTheme.textMuted,
+                      fontSize: 14,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              _moodBusy
+                  ? 'Saving your mood…'
+                  : _moodSaveFailed
+                      ? 'Your mood could not be saved. Please try again.'
+                      : 'Your mood has been recorded.',
+              style: TextStyle(
+                color: _moodSaveFailed
+                    ? const Color(0xFF994B30)
+                    : MemoraTheme.textMuted,
+                fontSize: 14,
+                height: 1.4,
+              ),
+            ),
+            if (needsExtraSupport) ...[
+              const SizedBox(height: 14),
+              const Text(
+                'If you need more support, talk to your caregiver '
+                'or someone you trust.',
+                style: TextStyle(
+                  color: MemoraTheme.textDark,
+                  fontSize: 16,
+                  height: 1.5,
+                ),
+              ),
+            ],
+            if (_comfortMemory != null) ...[
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                onPressed: _comfortBusy ? null : _openComfortMemory,
+                icon: const Icon(Icons.photo_library_outlined),
+                label: const Text('View a familiar memory'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: MemoraTheme.primary,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(0, 52),
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 14,
+                    horizontal: 18,
+                  ),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -911,7 +1122,7 @@ class _MemoryGalleryScreenState
         clipBehavior: Clip.antiAlias,
 
         child: InkWell(
-          onTap: _moodBusy
+          onTap: (_moodBusy || _supportBusy || _comfortBusy)
               ? null
               : () => onMoodSelected(mood),
 
